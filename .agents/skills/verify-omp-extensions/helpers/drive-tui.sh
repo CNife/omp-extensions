@@ -54,15 +54,16 @@ if [ -n "$fixture_skill" ]; then
 fi
 
 entry_abs="$(cd "$(dirname "$entry")" && pwd)/$(basename "$entry")"
-socket="verify-$$"
+socket="verify-$$-$RANDOM"
 session="verify"
 
 cleanup() {
 	tmux -L "$socket" kill-server >/dev/null 2>&1 || true
+	rm -f "${TMUX_TMPDIR:-/tmp}/tmux-$(id -u)/$socket" 2>/dev/null || true
 }
 trap cleanup EXIT
 
-launch="cd $(printf '%q' "$cwd") && env HOME=$(printf '%q' "$home") omp --no-session --no-extensions -e $(printf '%q' "$entry_abs")"
+launch="cd $(printf '%q' "$cwd") && env HOME=$(printf '%q' "$home") PI_CODING_AGENT_DIR=$(printf '%q' "$home/.omp/agent") omp --no-session --no-extensions -e $(printf '%q' "$entry_abs")"
 tmux -L "$socket" -f /dev/null new-session -d -s "$session" -x 120 -y 40 "$launch" || {
 	printf 'tmux failed to start the session\n' >&2
 	exit 1

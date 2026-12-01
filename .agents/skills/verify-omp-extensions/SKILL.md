@@ -19,7 +19,7 @@ description: 用真实 omp 驱动本仓的插件扩展：加载每个扩展入�
 - 无头加载单个入口：`omp --no-extensions -e <entry> --mode rpc --no-ui`。就绪标志是 stdout 首帧 `{"type":"ready"...}`，命令注册随后出现在 `available_commands_update`。
 - 交互式扩展命令（菜单/对话框）的协议行为：用 `helpers/drive-rpc.ts`，见 Drive。
 - 终端 TUI 渲染与按键：用 `helpers/drive-tui.sh`（tmux），见 Drive。
-- 隔离：每次运行使用临时 `HOME`（helper 默认 `<artifacts>/home`），扩展写入的配置落在该 HOME 的 `.omp/agent/`；绝不写用户的 `~/.omp/agent`。
+- 隔离：每次运行使用临时 `HOME`（helper 默认 `<artifacts>/home`）并同时覆盖 `PI_CODING_AGENT_DIR`，扩展写入的配置落在该 HOME 的 `.omp/agent/`；绝不写用户的 `~/.omp/agent`。
 - 拆除：helper 只杀自己启动的 omp；手动启动时记下 PID，用 PID 杀，不要按进程名杀。
 
 ## Doctor
@@ -52,7 +52,7 @@ description: 用真实 omp 驱动本仓的插件扩展：加载每个扩展入�
 
 ## Cleanup
 
-- RPC helper 结束它启动的 omp；TUI helper 只 `kill-server` 自己的 tmux socket（`tmux -L verify-<pid>`）。确认没有残留：`pgrep -af "drive-rpc.ts"` 只应命中查询本身，不出现 omp 子进程。
+- RPC helper 结束它启动的 omp；TUI helper 只 `kill-server` 自己的 tmux socket（`tmux -L verify-<pid>-<rand>`）并删除该 socket 文件。确认没有残留：`pgrep -af "drive-rpc.ts"` 只应命中查询本身，不出现 omp 子进程。
 - 删除本次的 scratch，保留 evidence。
 - 不要杀用户自己的 omp 会话，也不要按 `omp` 进程名批量杀。
 
