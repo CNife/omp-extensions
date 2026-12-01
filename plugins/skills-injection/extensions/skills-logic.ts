@@ -21,34 +21,96 @@ export function parseConfig(parsed: unknown): SkillsInjectionConfig {
 }
 
 const SKILLS_BLOCK_RE = /<skills>\n([\s\S]*?)\n<\/skills>/;
-const SKILLS_LEAD_RE =
-	/Skills are specialized knowledge\.[^\n]*\n<skills>[\s\S]*?<\/skills>\n?/;
+const XML_ENTRY_RE = /<skill\s+name="([^"]+)"\s*>\n[\s\S]*?<\/skill>\n?/g;
+const COMPACT_ENTRY_RE = /^[ \t]*-[ \t]+([^:\n]+):[^\n]*\n?/gm;
+
+interface SkillEntry {
+	start: number;
+	end: number;
+	name: string;
+}
+
+export interface SkillsFilterResult {
+	text: string | null;
+	formatUnknown: boolean;
+}
+
+function parseSkillEntries(content: string): SkillEntry[] {
+	const entries: SkillEntry[] = [];
+	for (const match of content.matchAll(XML_ENTRY_RE)) {
+		entries.push({
+			start: match.index,
+			end: match.index + match[0].length,
+			name: match[1].trim(),
+		});
+	}
+	if (entries.length > 0) return entries;
+	for (const match of content.matchAll(COMPACT_ENTRY_RE)) {
+		entries.push({
+			start: match.index,
+			end: match.index + match[0].length,
+			name: match[1].trim(),
+		});
+	}
+	return entries;
+}
+
+function leadStart(prompt: string, blockStart: number): number {
+	let start = blockStart;
+	while (start > 1) {
+		const previousNewline = prompt.lastIndexOf("\n", start - 2);
+		const line = prompt.slice(previousNewline + 1, start - 1);
+		if (!/skill:\/\/<name>|skills are specialized knowledge/i.test(line)) break;
+		start = previousNewline + 1;
+	}
+	return start;
+}
+
+function collapseBlankLines(text: string): string {
+	return text.replace(/\n{3,}/g, "\n\n");
+}
 
 export function filterSkillsSection(
 	systemPrompt: string,
 	excluded: ReadonlySet<string>,
-): string | null {
-	if (excluded.size === 0) return null;
+): SkillsFilterResult {
+	if (excluded.size === 0) return { text: null, formatUnknown: false };
 
-	const match = systemPrompt.match(SKILLS_BLOCK_RE);
-	if (!match) return null;
+	const match = SKILLS_BLOCK_RE.exec(systemPrompt);
+	if (!match) return { text: null, formatUnknown: false };
 
-	const lines = match[1].split("\n");
-	const kept = lines.filter((line) => {
-		const m = line.match(/^\s*-\s+([^:]+):/);
-		return !m || !excluded.has(m[1].trim());
-	});
-
-	if (kept.length === lines.length) return null;
-
-	if (kept.length === 0) {
-		const withLead = systemPrompt.replace(SKILLS_LEAD_RE, "");
-		if (withLead !== systemPrompt) return withLead;
-		return systemPrompt.replace(SKILLS_BLOCK_RE, "").replace(/\n{3,}/g, "\n\n");
+	const content = match[1];
+	const entries = parseSkillEntries(content);
+	if (entries.length === 0) {
+		return { text: null, formatUnknown: content.trim() !== "" };
 	}
 
-	const newBlock = `<skills>\n${kept.join("\n")}\n</skills>`;
-	return systemPrompt.replace(SKILLS_BLOCK_RE, newBlock);
+	const dropped = entries.filter((entry) => excluded.has(entry.name));
+	if (dropped.length === 0) return { text: null, formatUnknown: false };
+
+	if (dropped.length === entries.length) {
+		const start = leadStart(systemPrompt, match.index);
+		return {
+			text: collapseBlankLines(
+				systemPrompt.slice(0, start) + systemPrompt.slice(match.index + match[0].length),
+			),
+			formatUnknown: false,
+		};
+	}
+
+	let rebuilt = content;
+	for (const entry of [...dropped].sort((a, b) => b.start - a.start)) {
+		rebuilt = rebuilt.slice(0, entry.start) + rebuilt.slice(entry.end);
+	}
+	rebuilt = collapseBlankLines(rebuilt).replace(/^\n+/, "").replace(/\n+$/, "");
+	const block = `<skills>\n${rebuilt}\n</skills>`;
+	return {
+		text:
+			systemPrompt.slice(0, match.index) +
+			block +
+			systemPrompt.slice(match.index + match[0].length),
+		formatUnknown: false,
+	};
 }
 
 export interface SkillLike {

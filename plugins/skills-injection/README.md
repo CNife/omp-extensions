@@ -72,7 +72,7 @@ non-injectable (K): z
 
 三个部分：
 
-1. **`before_agent_start` 拦截**：读取配置，从 `event.systemPrompt`（omp 为 `string[]`）中匹配 `<skills>` 块，删除被排除技能对应的 `- name: description` 行。每 turn 读配置文件，所以下一条消息即生效。无需 `formatSkillsForPrompt`：omp 的技能段已是纯文本列表，按名删除即可。
+1. **`before_agent_start` 拦截**：读取配置，从 `event.systemPrompt`（omp 为 `string[]`）中定位 `<skills>` 块，把块内容解析成条目后按名删除。条目兼容 omp 的两种渲染形态：默认提示词的 `- name: description` 行，以及自定义 `SYSTEM.md`（`custom-system-prompt.md` 模板）的 `<skill name="x">…</skill>` 块。每 turn 读配置文件，所以下一条消息即生效。全部排除时连同说明行一起删，但只删紧邻技能块、且含 `skill://<name>` 或 `specialized knowledge` 的行，避免误删自定义提示词正文；块内条目一个都解析不出时不改写，并告警一次（不再静默失败）。
 
 2. **`/inject-skills` 命令**：omp 原生的 `ctx.ui.select` 勾选列表（`selectionMarker: "checkbox"`，勾选 = 注入；行多时自带 `Type to search`）。切换即时写配置；每次 Enter 关掉再按新状态重开，光标回到刚切的那一行；`Esc` 或末尾 `Done selecting` 行关掉。行集 = 已加载非 hide 技能 ∪ 配置里登记但未加载的名字（`buildMenuItems`，字母序混排；后者 label 加 `(not installed)`）。
 
@@ -86,7 +86,8 @@ non-injectable (K): z
 |------|------|
 | 配置为空 / 无排除项 | `before_agent_start` 直接 return，不修改系统提示词 |
 | 排除项未命中任何实际技能 | 不修改（避免无谓替换） |
-| 所有技能都被排除 | 整个技能段（说明行 + `<skills>` 块）从系统提示词移除 |
+| 所有技能都被排除 | 技能块与紧邻其前的说明行从系统提示词移除（标题与自定义正文保留） |
+| 技能块格式无法识别 | 不改写系统提示词，notify/console 告警一次（提示可能需升级插件或 omp） |
 | `disable-model-invocation` 技能 | omp 本就不注入 `<skills>`；命令列表中也不显示（排除它无意义） |
 | 配置里有但当前会话未加载 | 以 `名字 (not installed)` 列入菜单（字母序混排），可 toggle 清除该登记项 |
 | 无 `<skills>` 段（如无 `read` 工具） | 不修改，静默跳过 |

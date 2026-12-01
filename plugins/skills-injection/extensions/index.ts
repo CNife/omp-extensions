@@ -13,6 +13,17 @@ import {
 	summarizeSkills,
 } from "./skills-logic.ts";
 
+let warnedFormat = false;
+
+function warnUnknownFormat(ctx: any): void {
+	if (warnedFormat) return;
+	warnedFormat = true;
+	const message =
+		"skills-injection: unrecognized <skills> block format; exclusions were not applied. Update the plugin or omp.";
+	if (ctx?.hasUI) ctx.ui.notify(message, "warning");
+	else console.warn(message);
+}
+
 const CONFIG_PATH = join(getAgentDir(), "cnife-skills-injection.json");
 
 function saveConfig(config: SkillsInjectionConfig): void {
@@ -62,7 +73,7 @@ export default function (pi: any) {
 		ctx.ui.notify(formatStartupSummary(summary), "info");
 	});
 
-	pi.on("before_agent_start", async (event: any) => {
+	pi.on("before_agent_start", async (event: any, ctx: any) => {
 		const config = loadConfig();
 		if (config.excluded.length === 0) return;
 
@@ -73,10 +84,11 @@ export default function (pi: any) {
 		let modified = false;
 		const next = parts.map((part: unknown) => {
 			if (typeof part !== "string") return part;
-			const replaced = filterSkillsSection(part, excluded);
-			if (replaced === null) return part;
+			const result = filterSkillsSection(part, excluded);
+			if (result.formatUnknown) warnUnknownFormat(ctx);
+			if (result.text === null) return part;
 			modified = true;
-			return replaced;
+			return result.text;
 		});
 		if (!modified) return;
 
