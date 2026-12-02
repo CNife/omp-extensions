@@ -494,6 +494,11 @@ export default function plannotatorCli(pi: PiLike): void {
         return;
       }
 
+      if (typeof ctx.ui.select !== "function") {
+        ctx.ui.notify("/pnl requires omp 19.2+ (ctx.ui.select unavailable).", "error");
+        return;
+      }
+
       const texts = collectAssistantTexts(ctx, PNL_MESSAGE_LIMIT);
       if (texts.length === 0) {
         ctx.ui.notify("No assistant message found in session.", "error");
