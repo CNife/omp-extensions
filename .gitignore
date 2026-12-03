@@ -1,3 +1,5 @@
 *.pre-sync.bak
 node_modules/
 .DS_Store
+.agents/skills/*
+!.agents/skills/verify-omp-extensions/

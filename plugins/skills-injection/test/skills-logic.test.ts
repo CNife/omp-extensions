@@ -18,9 +18,16 @@ function makeSkill(
 	return { name, hide: opts.hide ?? false };
 }
 
-function makeSystemPrompt(skillNames: string[]): string {
-	const lines = skillNames.map((n) => `- ${n}: description for ${n}`);
-	return `# Skills & Rules\nSkills are specialized knowledge. If one matches your task, you MUST read \`skill://<name>\` before proceeding.\n<skills>\n${lines.join("\n")}\n</skills>\n`;
+function makeCompactPrompt(skillNames: string[]): string {
+	const lines = skillNames.map((name) => `- ${name}: description for ${name}`);
+	return `⁂ Runtime\n# Skills & Rules\nMatching skill → MUST read skill://<name> first.\n<skills>\n${lines.join("\n")}\n</skills>\n\n# Internal URLs\n- skill://<name>: instructions\n`;
+}
+
+function makeXmlPrompt(skillNames: string[]): string {
+	const blocks = skillNames.map(
+		(name) => `<skill name="${name}">\ndescription for ${name}\n</skill>`,
+	);
+	return `You are a custom-prompt agent.\nSkills are specialized knowledge. Scan descriptions for your task domain.\nIf a skill applies, you MUST read \`skill://<name>\` before proceeding.\n<skills>\n${blocks.join("\n")}\n</skills>\n\n# Internal URLs\n`;
 }
 
 test("parseConfig: 合法配置原样返回", () => {
@@ -53,53 +60,82 @@ test("parseConfig: 过滤非 string 元素", () => {
 	});
 });
 
-test("filterSkillsSection: 有命中 -> 移除被排除的技能行", () => {
-	const result = filterSkillsSection(makeSystemPrompt(["a", "b", "c"]), new Set(["b"]));
-	ok(result !== null);
-	ok(result!.includes("- a:"));
-	ok(!result!.includes("- b:"));
-	ok(result!.includes("- c:"));
-	ok(result!.includes("<skills>"));
-	ok(result!.includes("</skills>"));
+test("filterSkillsSection: compact 格式按名删除，其余保留", () => {
+	const result = filterSkillsSection(makeCompactPrompt(["a", "b", "c"]), new Set(["b"]));
+	ok(result.text !== null);
+	ok(result.text!.includes("- a: description for a"));
+	strictEqual(result.text!.includes("- b:"), false);
+	ok(result.text!.includes("- c: description for c"));
+	ok(result.text!.includes("</skills>"));
+	strictEqual(result.formatUnknown, false);
 });
 
-test("filterSkillsSection: 排除集合空 -> null", () => {
-	strictEqual(filterSkillsSection(makeSystemPrompt(["a"]), new Set()), null);
+test("filterSkillsSection: compact 全排除 -> 块与说明行消失，标题保留", () => {
+	const result = filterSkillsSection(makeCompactPrompt(["a", "b"]), new Set(["a", "b"]));
+	ok(result.text !== null);
+	strictEqual(result.text!.includes("<skills>"), false);
+	strictEqual(result.text!.includes("Matching skill"), false);
+	ok(result.text!.includes("# Skills & Rules"));
+	ok(result.text!.includes("# Internal URLs"));
 });
 
-test("filterSkillsSection: 全部排除 -> 技能段消失", () => {
+test("filterSkillsSection: XML 格式按名删除", () => {
+	const result = filterSkillsSection(makeXmlPrompt(["alpha", "beta"]), new Set(["alpha"]));
+	ok(result.text !== null);
+	strictEqual(result.text!.includes('<skill name="alpha">'), false);
+	ok(result.text!.includes('<skill name="beta">'));
+	strictEqual(result.formatUnknown, false);
+});
+
+test("filterSkillsSection: XML 全排除 -> 块与说明行消失，自定义提示词保留", () => {
 	const result = filterSkillsSection(
-		makeSystemPrompt(["a", "b"]),
-		new Set(["a", "b"]),
+		makeXmlPrompt(["alpha", "beta"]),
+		new Set(["alpha", "beta"]),
 	);
-	ok(result !== null);
-	ok(!result!.includes("<skills>"));
-	ok(!result!.includes("- a:"));
-	ok(!result!.includes("- b:"));
-	ok(!result!.includes("Skills are specialized knowledge"));
+	ok(result.text !== null);
+	strictEqual(result.text!.includes("<skills>"), false);
+	strictEqual(result.text!.includes("Skills are specialized knowledge"), false);
+	ok(result.text!.includes("You are a custom-prompt agent."));
+	ok(result.text!.includes("# Internal URLs"));
 });
 
-test("filterSkillsSection: 正则未匹配（无 skills 段）-> null", () => {
-	strictEqual(
-		filterSkillsSection("no skills section here", new Set(["a"])),
-		null,
-	);
+test("filterSkillsSection: 未知条目格式 -> 不改写并标记", () => {
+	const result = filterSkillsSection("prefix\n<skills>\n- alpha\n</skills>\n", new Set(["alpha"]));
+	strictEqual(result.text, null);
+	strictEqual(result.formatUnknown, true);
 });
 
-test("filterSkillsSection: 无命中 -> null", () => {
-	strictEqual(
-		filterSkillsSection(makeSystemPrompt(["a", "b"]), new Set(["zzz"])),
-		null,
-	);
+test("filterSkillsSection: 空块 -> 不标记格式未知", () => {
+	const result = filterSkillsSection("x\n<skills>\n\n</skills>\n", new Set(["alpha"]));
+	strictEqual(result.text, null);
+	strictEqual(result.formatUnknown, false);
+});
+
+test("filterSkillsSection: 排除集合空 -> 不改写", () => {
+	const result = filterSkillsSection(makeCompactPrompt(["a"]), new Set());
+	strictEqual(result.text, null);
+	strictEqual(result.formatUnknown, false);
+});
+
+test("filterSkillsSection: 无 skills 段 -> 不改写", () => {
+	const result = filterSkillsSection("no skills section here", new Set(["a"]));
+	strictEqual(result.text, null);
+	strictEqual(result.formatUnknown, false);
+});
+
+test("filterSkillsSection: 无命中 -> 不改写", () => {
+	const result = filterSkillsSection(makeCompactPrompt(["a", "b"]), new Set(["zzz"]));
+	strictEqual(result.text, null);
+	strictEqual(result.formatUnknown, false);
 });
 
 test("filterSkillsSection: 多技能保留剩余项原序", () => {
 	const result = filterSkillsSection(
-		makeSystemPrompt(["a", "b", "c", "d"]),
+		makeCompactPrompt(["a", "b", "c", "d"]),
 		new Set(["b", "d"]),
 	);
-	ok(result !== null);
-	const block = result!.match(/<skills>\n([\s\S]*?)\n<\/skills>/)?.[1];
+	ok(result.text !== null);
+	const block = result.text!.match(/<skills>\n([\s\S]*?)\n<\/skills>/)?.[1];
 	deepStrictEqual(block?.split("\n"), [
 		"- a: description for a",
 		"- c: description for c",

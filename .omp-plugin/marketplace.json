@@ -23,7 +23,7 @@
       "name": "skills-injection",
       "description": "交互式控制哪些技能被注入到系统提示词，持久化配置",
       "source": "./plugins/skills-injection",
-      "version": "0.1.5"
+      "version": "0.1.6"
     },
     {
       "name": "cache-miss-notices",
@@ -35,7 +35,7 @@
       "name": "plannotator-cli",
       "description": "Plannotator 浏览器审阅/标注（CLI shell-out），注入 /pnr /pna /pnl 三命令",
       "source": "./plugins/plannotator-cli",
-      "version": "0.2.6"
+      "version": "0.2.7"
     },
     {
       "name": "ask-consultants",

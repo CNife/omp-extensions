@@ -1,22 +1,18 @@
 #!/usr/bin/env bun
 
 import { existsSync, readFileSync } from "node:fs";
-import { delimiter, join, resolve } from "node:path";
+import { join, resolve } from "node:path";
 
+import { realOmp } from "./host.ts";
 import { plugins, ROOT } from "./plugins.ts";
 
 const LOAD_FAILURE = "Failed to load extension";
 const TIMEOUT_MS = 60_000;
 
-function resolveOmp(): string {
-  const bin = resolve(join(ROOT, "node_modules", ".bin"));
-  const path = (process.env.PATH ?? "")
-    .split(delimiter)
-    .filter((dir) => dir !== "" && resolve(dir) !== bin)
-    .join(delimiter);
-  const omp = Bun.which("omp", { PATH: path });
+function requireOmp(): string {
+  const omp = realOmp();
   if (omp === null) {
-    console.error(`失败 未在 PATH 上找到 omp（已跳过 ${bin}）：冒烟需要用户实际安装的 omp。`);
+    console.error("失败 未在 PATH 上找到 omp（已排除 node_modules/.bin）：冒烟需要用户实际安装的 omp。");
     process.exit(1);
   }
   return omp;
@@ -59,7 +55,7 @@ async function smokeEntry(omp: string, entryPath: string): Promise<LoadResult> {
 
 const failures: string[] = [];
 let checked = 0;
-const omp = resolveOmp();
+const omp = requireOmp();
 
 for (const plugin of plugins()) {
   if (plugin.extensionEntries.length === 0) {

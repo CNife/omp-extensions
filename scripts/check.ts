@@ -5,6 +5,7 @@ import { existsSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 
 import { countCommentLines } from "./comments.ts";
+import { ompVersion, realOmp } from "./host.ts";
 import { plugins, pluginDirNames, ROOT } from "./plugins.ts";
 
 const MARKETPLACE_PATH = join(ROOT, ".omp-plugin/marketplace.json");
@@ -103,6 +104,46 @@ function checkSkillLinks(): void {
         }
       }
     }
+  }
+}
+
+const OPTIONAL_HOST_APIS = [
+  { name: "ctx.ui.select", call: /ctx\.ui\.select\s*\(/, guard: /typeof\s+(?:ctx\.)?ui\.select\b/ },
+];
+
+function checkHostApiGuards(): void {
+  for (const plugin of plugins()) {
+    const dir = join(plugin.dir, "extensions");
+    if (!existsSync(dir)) continue;
+    for (const file of filesUnder(dir)) {
+      if (!file.endsWith(".ts")) continue;
+      const text = readFileSync(join(dir, file), "utf8");
+      for (const api of OPTIONAL_HOST_APIS) {
+        if (api.call.test(text) && !api.guard.test(text)) {
+          errors.push(
+            `plugins/${plugin.name}/extensions/${file}: 调用了 ${api.name} 但没有能力守卫；旧版 omp 没有该 API，加 if (typeof ${api.name} !== "function") { …提示并 return }`,
+          );
+        }
+      }
+    }
+  }
+}
+
+function checkHostVersion(): void {
+  const omp = realOmp();
+  if (omp === null) return;
+  const expected = readJson<{ devDependencies?: Record<string, string> }>(join(ROOT, "package.json"))
+    .devDependencies?.["@oh-my-pi/pi-coding-agent"];
+  if (expected === undefined) return;
+  const actual = ompVersion(omp);
+  if (actual === undefined) {
+    warnings.push(`无法从 omp --version 解析版本：${omp}`);
+    return;
+  }
+  if (actual !== expected) {
+    errors.push(
+      `PATH 上的 omp 是 ${actual}，根 devDeps 是 ${expected}：升级 omp 后同步 bump package.json 的 @oh-my-pi/pi-coding-agent / pi-tui，否则 tsc 校验的是旧 API`,
+    );
   }
 }
 
@@ -241,6 +282,8 @@ if (base !== undefined && staged) throw new Error("--base 与 --staged 互斥");
 checkManifests();
 checkSkills();
 checkSkillLinks();
+checkHostApiGuards();
+checkHostVersion();
 checkComments();
 if (base !== undefined || staged) {
   checkVersions(base ?? "HEAD", staged);
