@@ -1,5 +1,5 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import {
 	getAgentDir,
 	type ExtensionAPI,
@@ -86,16 +86,36 @@ async function syncHidden(
 	}
 }
 
+async function rehideExcluded(
+	ctx: ExtensionContext,
+	excluded: ReadonlySet<string>,
+): Promise<void> {
+	for (const name of excluded) {
+		await ctx.hideSkill(name);
+	}
+}
+
+function isCrossSessionSwitch(
+	previousSessionFile: string | undefined,
+	ctx: ExtensionContext,
+): boolean {
+	if (previousSessionFile === undefined) return true;
+	const current = ctx.sessionManager.getSessionFile();
+	return current === undefined || resolve(current) !== resolve(previousSessionFile);
+}
+
 export default function (pi: ExtensionAPI) {
 	const hidden = new Set<string>();
 
 	const reapplyExcluded = async (
 		ctx: ExtensionContext,
+		options: { readonly resetMirror?: boolean } = {},
 	): Promise<Set<string> | null> => {
 		if (!supportsHideApi(ctx)) {
 			warnMissingApi(ctx);
 			return null;
 		}
+		if (options.resetMirror) hidden.clear();
 		const excluded = new Set(loadConfig().excluded);
 		await syncHidden(ctx, excluded, hidden);
 		return excluded;
@@ -113,12 +133,31 @@ export default function (pi: ExtensionAPI) {
 		);
 	});
 
-	pi.on("session_switch", async (_event, ctx) => {
+	pi.on("session_switch", async (event, ctx) => {
+		if (event.reason === "new") {
+			await reapplyExcluded(ctx, { resetMirror: true });
+			return;
+		}
+		if (
+			event.reason === "resume" &&
+			isCrossSessionSwitch(event.previousSessionFile, ctx)
+		) {
+			const excluded = await reapplyExcluded(ctx, { resetMirror: true });
+			if (excluded === null) return;
+			setTimeout(() => {
+				void rehideExcluded(ctx, excluded).catch((error: unknown) => {
+					console.warn(
+						`[skills-injection] failed to re-hide skills after session switch: ${String(error)}`,
+					);
+				});
+			}, 0);
+			return;
+		}
 		await reapplyExcluded(ctx);
 	});
 
 	pi.on("session_branch", async (_event, ctx) => {
-		await reapplyExcluded(ctx);
+		await reapplyExcluded(ctx, { resetMirror: true });
 	});
 
 	pi.registerCommand("inject-skills", {

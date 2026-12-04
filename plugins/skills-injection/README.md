@@ -72,7 +72,7 @@ non-injectable (K): z
 
 两部分：
 
-1. **`session_start` 应用配置**：从 `ctx.skills`（会话 live、只读的技能列表，含 `hide` 技能）取技能名单，读配置的 `excluded`，对每个被排除技能 `await ctx.hideSkill(name)`，并把本轮会话隐藏过、但已不在配置里的技能 `await ctx.unhideSkill(name)`。`ctx.hasUI` 时再按 `injected` / `forbidden` / `non-injectable` 分类 `notify` 启动摘要。omp 在 `/new`、会话切换、branch/fork 时清空本会话的隐藏集合，扩展监听 `session_switch` / `session_branch` 重新应用配置（`/clear` 保留隐藏状态，无需重做）。
+1. **`session_start` 应用配置**：从 `ctx.skills`（会话 live、只读的技能列表，含 `hide` 技能）取技能名单，读配置的 `excluded`，对每个被排除技能 `await ctx.hideSkill(name)`，并把本轮会话隐藏过、但已不在配置里的技能 `await ctx.unhideSkill(name)`。`ctx.hasUI` 时再按 `injected` / `forbidden` / `non-injectable` 分类 `notify` 启动摘要。omp 在 `/new`、branch/btw 时先清空本会话隐藏集合、后发 `session_switch` / `session_branch` 事件，扩展重置内部镜像并立即按配置重新隐藏；跨会话切换（`/session` 到其他会话文件）时 omp 在事件处理器返回之后才清空，扩展在事件后异步重放隐藏；fork 不清空（`/clear` 亦保留，均无需重做）。
 
 2. **`/inject-skills` 命令**：omp 原生的 `ctx.ui.select` 勾选列表（`selectionMarker: "checkbox"`，勾选 = 注入；行多时自带 `Type to search`）。打开时先按当前配置对齐隐藏状态（配置里有而会话未隐藏的 `hideSkill`，本扩展隐藏过但配置已删除的 `unhideSkill`）。每次 Enter 切换即时保存配置并调用 `hideSkill` / `unhideSkill`；列表重开并回到刚切的那一行；`Esc` 或末尾 `Done selecting` 行关掉。行集 = 已加载非 hide 技能 ∪ 配置里登记但未加载的名字（`buildMenuItems`，字母序混排；后者 label 加 `(not installed)`）。
 
@@ -95,7 +95,10 @@ non-injectable (K): z
 - **首条消息前**：`session_start` 里的 `hideSkill` 会立即重建系统提示词，首条消息的 `<skills>` 就已排除禁用项。
 - **会话中途切换**：为保住 prompt cache，已发出的系统提示词不原地改写；`hideSkill` 的改动从下一次提示词重建起体现，`unhideSkill` 通过 skill notice 通知模型该技能重新可用。
 - **subagent**：派生时继承父会话的隐藏集合，新开的 subagent 立即生效。
-- **`/new`、会话切换、branch/fork**：omp 清空隐藏集合后，扩展经 `session_switch` / `session_branch` 按配置重新隐藏；`/clear` 不清空，隐藏继续有效。
+- **`/new`**：omp 清空隐藏集合后扩展立即重新隐藏；新会话尚无消息，提示词即时重建，首条消息即生效。
+- **branch / btw**：omp 先清空、后发事件，扩展在处理器里立即重新隐藏；会话已有消息时不原地改写当前快照，从下一次提示词重建起生效。
+- **跨会话切换（`/session <其他文件>`）**：omp 在扩展事件之后才清空隐藏集合并重建提示词，扩展的重放晚于这次重建——目标会话已有历史时，被排除技能可能仍出现在切换后的首条消息里，从下一次提示词重建起恢复排除（omp 19.4.3 事件时序所限，仓内没有更早的重放时机）；目标会话为空时立即生效。
+- **fork / `/clear`**：omp 不清空隐藏集合，隐藏继续有效。
 
 ## 测试
 
