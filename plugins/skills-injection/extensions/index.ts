@@ -1,10 +1,13 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { getAgentDir, loadSkills } from "@oh-my-pi/pi-coding-agent";
+import {
+	getAgentDir,
+	type ExtensionAPI,
+	type ExtensionContext,
+} from "@oh-my-pi/pi-coding-agent";
 import {
 	buildMenuItems,
 	DEFAULT_CONFIG,
-	filterSkillsSection,
 	formatSkillLabel,
 	formatStartupSummary,
 	parseConfig,
@@ -13,18 +16,8 @@ import {
 	summarizeSkills,
 } from "./skills-logic.ts";
 
-let warnedFormat = false;
-
-function warnUnknownFormat(ctx: any): void {
-	if (warnedFormat) return;
-	warnedFormat = true;
-	const message =
-		"skills-injection: unrecognized <skills> block format; exclusions were not applied. Update the plugin or omp.";
-	if (ctx?.hasUI) ctx.ui.notify(message, "warning");
-	else console.warn(message);
-}
-
 const CONFIG_PATH = join(getAgentDir(), "cnife-skills-injection.json");
+const MIN_OMP_VERSION = "19.4.3";
 
 function saveConfig(config: SkillsInjectionConfig): void {
 	const dir = dirname(CONFIG_PATH);
@@ -56,48 +49,82 @@ function loadConfig(): SkillsInjectionConfig {
 	return parseConfig(parsed);
 }
 
-async function resolveSkills(cwd: string): Promise<SkillLike[]> {
-	const { skills } = await loadSkills({ cwd });
-	return skills.map((s) => ({ name: s.name, hide: s.hide === true }));
+function liveSkills(ctx: ExtensionContext): SkillLike[] {
+	return ctx.skills.map((skill) => ({
+		name: skill.name,
+		hide: skill.hide === true,
+	}));
 }
 
-export default function (pi: any) {
-	pi.on("session_start", async (_event: any, ctx: any) => {
-		if (!ctx.hasUI) return;
+function supportsHideApi(ctx: ExtensionContext): boolean {
+	return (
+		typeof ctx.hideSkill === "function" &&
+		typeof ctx.unhideSkill === "function"
+	);
+}
 
-		const skills = await resolveSkills(ctx.cwd);
+function warnMissingApi(ctx: ExtensionContext): void {
+	const message = `skills-injection: requires omp ${MIN_OMP_VERSION}+ (ctx.hideSkill / ctx.unhideSkill unavailable).`;
+	if (ctx.hasUI) ctx.ui.notify(message, "warning");
+	else console.warn(message);
+}
+
+async function syncHidden(
+	ctx: ExtensionContext,
+	excluded: ReadonlySet<string>,
+	hidden: Set<string>,
+): Promise<void> {
+	for (const name of [...hidden]) {
+		if (excluded.has(name)) continue;
+		await ctx.unhideSkill(name);
+		hidden.delete(name);
+	}
+	for (const name of excluded) {
+		if (hidden.has(name)) continue;
+		await ctx.hideSkill(name);
+		hidden.add(name);
+	}
+}
+
+export default function (pi: ExtensionAPI) {
+	const hidden = new Set<string>();
+
+	const reapplyExcluded = async (
+		ctx: ExtensionContext,
+	): Promise<Set<string> | null> => {
+		if (!supportsHideApi(ctx)) {
+			warnMissingApi(ctx);
+			return null;
+		}
+		hidden.clear();
+		const excluded = new Set(loadConfig().excluded);
+		await syncHidden(ctx, excluded, hidden);
+		return excluded;
+	};
+
+	pi.on("session_start", async (_event, ctx) => {
+		const excluded = await reapplyExcluded(ctx);
+		if (excluded === null || !ctx.hasUI) return;
+
+		const skills = liveSkills(ctx);
 		if (skills.length === 0) return;
-
-		const config = loadConfig();
-		const summary = summarizeSkills(skills, new Set(config.excluded));
-		ctx.ui.notify(formatStartupSummary(summary), "info");
+		ctx.ui.notify(
+			formatStartupSummary(summarizeSkills(skills, excluded)),
+			"info",
+		);
 	});
 
-	pi.on("before_agent_start", async (event: any, ctx: any) => {
-		const config = loadConfig();
-		if (config.excluded.length === 0) return;
+	pi.on("session_switch", async (_event, ctx) => {
+		await reapplyExcluded(ctx);
+	});
 
-		const excluded = new Set(config.excluded);
-		const parts = event.systemPrompt;
-		if (!Array.isArray(parts)) return;
-
-		let modified = false;
-		const next = parts.map((part: unknown) => {
-			if (typeof part !== "string") return part;
-			const result = filterSkillsSection(part, excluded);
-			if (result.formatUnknown) warnUnknownFormat(ctx);
-			if (result.text === null) return part;
-			modified = true;
-			return result.text;
-		});
-		if (!modified) return;
-
-		return { systemPrompt: next };
+	pi.on("session_branch", async (_event, ctx) => {
+		await reapplyExcluded(ctx);
 	});
 
 	pi.registerCommand("inject-skills", {
 		description: "Configure which skills inject into the system prompt",
-		handler: async (_args: string, ctx: any) => {
+		handler: async (_args, ctx) => {
 			if (!ctx.hasUI) {
 				ctx.ui?.notify(
 					"inject-skills requires an interactive TUI",
@@ -110,17 +137,21 @@ export default function (pi: any) {
 				process.stderr.write("inject-skills: requires omp 19.2+ (ctx.ui.select unavailable).\n");
 				return;
 			}
+			if (!supportsHideApi(ctx)) {
+				warnMissingApi(ctx);
+				return;
+			}
 
-			const allSkills = await resolveSkills(ctx.cwd);
 			const excluded = new Set(loadConfig().excluded);
-			if (buildMenuItems(allSkills, excluded).length === 0) {
+			await syncHidden(ctx, excluded, hidden);
+			if (buildMenuItems(liveSkills(ctx), excluded).length === 0) {
 				ctx.ui.notify("No injectable skills available", "info");
 				return;
 			}
 
 			let focus: string | undefined;
 			for (;;) {
-				const items = buildMenuItems(allSkills, excluded);
+				const items = buildMenuItems(liveSkills(ctx), excluded);
 				const labels = items.map(formatSkillLabel);
 				const checkedIndices = items.flatMap((it, i) =>
 					excluded.has(it.name) ? [] : [i],
@@ -139,13 +170,17 @@ export default function (pi: any) {
 						markableCount: items.length,
 					},
 				);
-				const index = labels.indexOf(picked);
+				const index = labels.indexOf(picked ?? "");
 				if (index < 0) return;
 				const item = items[index];
 				if (excluded.has(item.name)) {
 					excluded.delete(item.name);
+					hidden.delete(item.name);
+					await ctx.unhideSkill(item.name);
 				} else {
 					excluded.add(item.name);
+					hidden.add(item.name);
+					await ctx.hideSkill(item.name);
 				}
 				saveConfig({ excluded: [...excluded].sort() });
 				focus = item.name;
