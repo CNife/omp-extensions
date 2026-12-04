@@ -96,7 +96,6 @@ export default function (pi: ExtensionAPI) {
 			warnMissingApi(ctx);
 			return null;
 		}
-		hidden.clear();
 		const excluded = new Set(loadConfig().excluded);
 		await syncHidden(ctx, excluded, hidden);
 		return excluded;
