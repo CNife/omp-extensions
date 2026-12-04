@@ -3,3 +3,4 @@ node_modules/
 .DS_Store
 .agents/skills/*
 !.agents/skills/verify-omp-extensions/
+.tmp-live/
