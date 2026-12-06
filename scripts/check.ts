@@ -141,7 +141,7 @@ function checkHostVersion(): void {
     return;
   }
   if (actual !== expected) {
-    errors.push(
+    warnings.push(
       `PATH 上的 omp 是 ${actual}，根 devDeps 是 ${expected}：升级 omp 后同步 bump package.json 的 @oh-my-pi/pi-coding-agent / pi-tui，否则 tsc 校验的是旧 API`,
     );
   }

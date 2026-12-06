@@ -10,6 +10,9 @@ commands:
   # 按 base 比对载荷版本的完整回归留在 .github/workflows/check.yml。
   test: "bun test"
 
+ignore_patterns:
+  - "bun.lock"
+
 test:
   instructions: |
     扩展入口 plugins/<name>/extensions/*.ts 由 omp 加载，bun test 覆盖不到：动入口要做 `bun run smoke` 真加载验证，判定标准是 stderr 没有 "Failed to load extension" 且注册的命令出现在 available_commands_update 里——omp 加载失败时退出码仍是 0（见 docs/adr/0005-extension-smoke-load.md）。只有技能的插件没有可加载入口，smoke 会跳过。
@@ -21,3 +24,6 @@ document:
     AGENTS.md 是工程约定：仓库结构、添加插件、验证与交付门禁、技能改动路径、frontmatter、不进仓清单。
     plugins/<name>/README.md 拥有该插件的用法细节；技能正文在 plugins/<name>/skills/<skill>/SKILL.md。
     GLOSSARY.md 拥有领域词汇；docs/adr/ 一个已决设计一篇 ADR，新增编号而不是改写旧 ADR；docs/agents/ 描述 agent 工作流。
+
+review:
+  max_fix_rounds: 2
