@@ -110,7 +110,7 @@ function commonReason(
 
 function excludeEntries(value: string | readonly string[] | undefined): string[] {
 	if (value === undefined) return [];
-	const list = Array.isArray(value) ? value : [value as string];
+	const list: readonly string[] = Array.isArray(value) ? value : [value];
 	return list.flatMap((item) => item.split(/[,\s]+/).filter((part) => part.length > 0));
 }
 
