@@ -385,3 +385,52 @@ test("grep 到达单文件上限后的续页不重复输出已展示文件", asy
 	deepStrictEqual(detailsOf(second).files, ["src/b.ts"]);
 	strictEqual(detailsOf(second).matchCount, 1);
 });
+
+test("grep 输出保留 FFF 排序而不是按目录重排", async () => {
+	const cwd = workspace();
+	const { finder } = recordingFinder([
+		grepMatch("src/a.ts", 1, "beta"),
+		grepMatch("docs/b.md", 1, "beta"),
+		grepMatch("src/c.ts", 1, "beta"),
+	]);
+	const { runtime } = runtimeWith(finder);
+	const { ctx } = contextWith(cwd);
+	const text = textOf(await createGrepTool(runtime).execute("t1", { pattern: "beta" }, undefined, undefined, ctx));
+	const positions = ["## a.ts", "## b.md", "## c.ts"].map((name) => text.indexOf(name));
+	ok(positions.every((position) => position >= 0), text);
+	deepStrictEqual(positions, [...positions].sort((left, right) => left - right));
+	strictEqual(text.split("# src/").length - 1, 2);
+});
+
+test("grep 大 skip 跨页时不重复计算已跳过的半文件", async () => {
+	const cwd = workspace();
+	const total = 10050;
+	const matches = Array.from({ length: total }, (_, index) =>
+		Array.from({ length: index === 0 ? 7 : 10 }, (_, line) =>
+			grepMatch(`src/f${String(index).padStart(5, "0")}.ts`, line + 1, "beta"),
+		),
+	).flat();
+	const finder = fakeFinder({
+		grep(_query: string, options?: GrepOptions) {
+			const start = (options?.cursor as unknown as number | undefined) ?? 0;
+			const size = options?.pageSize ?? 200;
+			const items = matches.slice(start, start + size);
+			const next = start + size < matches.length ? ((start + size) as unknown as GrepCursor) : null;
+			return { ok: true, value: grepResult(items, next) };
+		},
+	});
+	const { runtime } = runtimeWith(finder);
+	const { ctx } = contextWith(cwd);
+	const tool = createGrepTool(runtime);
+	const seen: string[] = [];
+	let cursor: string | undefined;
+	for (let page = 0; page < 60; page++) {
+		const params = page === 0 ? { pattern: "beta", skip: 10000, limit: 20 } : { pattern: "beta", cursor };
+		const result = await tool.execute("t", params, undefined, undefined, ctx);
+		seen.push(...(detailsOf(result).files ?? []));
+		cursor = /cursor="([^"]+)"/.exec(textOf(result))?.[1];
+		if (cursor === undefined) break;
+	}
+	const expected = Array.from({ length: total - 10000 }, (_, index) => `src/f${String(10000 + index).padStart(5, "0")}.ts`);
+	deepStrictEqual(seen, expected);
+});

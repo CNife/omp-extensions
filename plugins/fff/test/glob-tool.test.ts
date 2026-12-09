@@ -223,3 +223,14 @@ test("glob 拒绝把 ssh:// 目标回落给原生工具", async () => {
 	ok(textOf(result).includes("exec approval"));
 	strictEqual(nativeCalls.length, 0);
 });
+
+test("glob 输出保留 FFF 排序而不是按目录重排", async () => {
+	const cwd = workspace();
+	const { finder } = recordingFinder([fileItem("src/a.ts"), fileItem("docs/b.md"), fileItem("src/c.ts")]);
+	const { runtime } = runtimeWith(finder);
+	const { ctx } = contextWith(cwd);
+	const text = textOf(await createGlobTool(runtime).execute("t1", { pattern: "*.ts" }, undefined, undefined, ctx));
+	const positions = ["a.ts", "b.md", "c.ts"].map((name) => text.indexOf(name));
+	ok(positions.every((position) => position >= 0), text);
+	deepStrictEqual(positions, [...positions].sort((left, right) => left - right));
+});

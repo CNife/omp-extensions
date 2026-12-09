@@ -90,3 +90,16 @@ test("glob: 多模式、brace、隐藏模式与普通模式", () => {
 		"internal-url",
 	);
 });
+
+test("exec-tier URL 优先于禁用、根目录与家目录原因", () => {
+	const { cwd, ctx } = workspace();
+	const scopes: FallbackContext[] = [
+		{ ...ctx, enabled: false },
+		{ ...ctx, cwd: "/" },
+		{ ...ctx, homeDir: cwd },
+	];
+	for (const scope of scopes) {
+		strictEqual(grepFallbackReason({ pattern: "x", path: "ssh://host/etc" }, scope), "exec-tier-url");
+		strictEqual(globFallbackReason({ path: "ssh://host/etc" }, scope), "exec-tier-url");
+	}
+});

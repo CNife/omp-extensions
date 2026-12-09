@@ -151,12 +151,8 @@ export function createGrepTool(runtime: FffRuntime): ToolDefinition {
 			let fetched = false;
 			for (let page = 0; page < MAX_FETCH_PAGES; page++) {
 				if (next === null && (fetched || stored !== undefined)) break;
-				const windowEnd = Math.min(groups.length, offset + limit);
 				const needFiles = groups.length < offset + limit;
-				const trailingOpen =
-					windowEnd > offset &&
-					windowEnd === groups.length &&
-					groups[windowEnd - 1]![1].length < effectivePerFile;
+				const trailingOpen = groups.length > 0 && next !== null && groups[groups.length - 1]![1].length < effectivePerFile;
 				if (!needFiles && !trailingOpen) break;
 				const result = finder.grep(effectiveQuery, {
 					mode: "regex",
@@ -190,25 +186,31 @@ export function createGrepTool(runtime: FffRuntime): ToolDefinition {
 			}
 
 			if (groups.length === 0 && singleFile && stored === undefined) return fallback();
-			let windowEnd = Math.min(groups.length, offset + limit);
-			const lastIndex = windowEnd - 1;
+			const skipped = Math.min(offset, groups.length);
+			let windowEnd = Math.min(groups.length, skipped + limit);
 			if (
-				lastIndex >= offset &&
-				lastIndex === groups.length - 1 &&
+				windowEnd === groups.length &&
+				windowEnd > skipped &&
 				next !== null &&
-				groups[lastIndex]![1].length < effectivePerFile
+				groups[windowEnd - 1]![1].length < effectivePerFile
 			) {
-				windowEnd = lastIndex;
+				windowEnd--;
 			}
-			const window = groups.slice(offset, windowEnd);
-			const consumed = offset + window.length;
-			const pending = groups.slice(consumed);
-			const remainingSkip = window.length === 0 ? Math.max(0, offset - groups.length) : 0;
+			const window = groups.slice(skipped, windowEnd);
+			const pending = groups.slice(windowEnd);
+			const remainingSkip = offset - skipped;
 			const lastWindow = window[window.length - 1];
+			const lastGroup = groups[groups.length - 1];
 			const nextSkipPath =
-				lastWindow !== undefined && windowEnd === groups.length && next !== null && lastWindow[1].length >= effectivePerFile
-					? lastWindow[0]
-					: skipPath;
+				next !== null && pending.length === 0
+					? lastWindow !== undefined
+						? lastWindow[1].length >= effectivePerFile
+							? lastWindow[0]
+							: null
+						: lastGroup !== undefined
+							? lastGroup[0]
+							: skipPath
+					: null;
 			const more = pending.length > 0 || next !== null;
 			const notices: string[] = [];
 			if (regexFallbackError !== undefined) {

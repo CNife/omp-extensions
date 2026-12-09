@@ -76,12 +76,12 @@ export function isGitRepoWorkspace(cwd: string): boolean {
 }
 
 function commonReason(entries: readonly string[], ctx: FallbackContext): FallbackReason | undefined {
-	if (!ctx.enabled) return "disabled";
-	if (dirname(ctx.cwd) === ctx.cwd) return "fs-root";
-	if (ctx.cwd === ctx.homeDir) return "home-dir";
 	for (const entry of entries) {
 		if (EXEC_URL.test(entry)) return "exec-tier-url";
 	}
+	if (!ctx.enabled) return "disabled";
+	if (dirname(ctx.cwd) === ctx.cwd) return "fs-root";
+	if (ctx.cwd === ctx.homeDir) return "home-dir";
 	if (entries.length > 1) return "multi-path";
 	for (const entry of entries) {
 		if (INTERNAL_URL.test(entry)) return "internal-url";
