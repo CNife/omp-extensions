@@ -281,6 +281,8 @@ test("ffgrep 显式文件尚未取到时先提示续页，取回后返回命中"
 	const firstText = textOf(first);
 	ok(!firstText.includes("may not be indexed"), firstText);
 	ok(!firstText.includes("built-in grep"), firstText);
+	ok(!firstText.includes("No matches found"), firstText);
+	ok(firstText.includes("more index pages remain"), firstText);
 	const token = /cursor="([^"]+)"/.exec(firstText)?.[1];
 	ok(token, firstText);
 	const second = await tool.execute("t2", { pattern: "beta", cursor: token }, undefined, undefined, ctx);

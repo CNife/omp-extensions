@@ -108,6 +108,25 @@ test("fffind 分页产生 cursor 并记录 total", async () => {
 	strictEqual(detailsOf(result).truncated, true);
 });
 
+test("fffind 当前页过滤后为空且仍有结果时提示继续而非最终零结果", async () => {
+	const cwd = workspace();
+	const { finder } = recordingFinder([fileItem("src/.secret.ts")], 1_000_000);
+	const { runtime } = runtimeWith(finder);
+	const { ctx } = contextWith(cwd);
+	const result = await createGlobTool(runtime).execute(
+		"t1",
+		{ pattern: "*.ts", hidden: false, limit: 2 },
+		undefined,
+		undefined,
+		ctx,
+	);
+	const text = textOf(result);
+	ok(!text.includes("No files found matching pattern"), text);
+	ok(text.includes("more index pages remain"), text);
+	ok(/cursor="([^"]+)"/.test(text), text);
+	strictEqual(detailsOf(result).truncated, true);
+});
+
 test("fffind 非 git 工作区默认请求隐藏文件时提示内置 glob", async () => {
 	const cwd = mkdtempSync(join(tmpdir(), "fff-nogit-"));
 	writeFileSync(join(cwd, ".env"), "SECRET=1\n");

@@ -154,9 +154,11 @@ export function createGlobTool(runtime: FffRuntime): ToolDefinition {
 			const paths = window.map((item) => item.relativePath);
 			const body =
 				window.length === 0
-					? request.kind === "glob" && request.exact === true
-						? unindexedMessage("glob", request.query)
-						: "No files found matching pattern"
+					? more
+						? "No files in the index pages fetched so far; more index pages remain"
+						: request.kind === "glob" && request.exact === true
+							? unindexedMessage("glob", request.query)
+							: "No files found matching pattern"
 					: formatGlobPaths(paths, (path) => annotations.get(path) ?? "");
 			const notices: string[] = [];
 			if (more) {
