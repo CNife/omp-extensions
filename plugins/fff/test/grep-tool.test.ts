@@ -206,6 +206,19 @@ test("ffgrep 对 gitignore:false 与排除条目提示改用内置 grep", async 
 	strictEqual(acquired.length, 0);
 });
 
+test("ffgrep 拒绝 `!` exclude 与尾随分号的多目标", async () => {
+	const cwd = workspace();
+	const { finder } = recordingFinder([grepMatch("src/a.ts", 1, "beta")]);
+	const { runtime, acquired } = runtimeWith(finder);
+	const { ctx } = contextWith(cwd);
+	const tool = createGrepTool(runtime);
+	for (const params of [{ pattern: "beta", exclude: "!test/" }, { pattern: "beta", path: "src;" }]) {
+		const text = textOf(await tool.execute("t", params, undefined, undefined, ctx));
+		ok(text.includes("built-in grep"), `${JSON.stringify(params)}: ${text}`);
+	}
+	strictEqual(acquired.length, 0);
+});
+
 test("ffgrep 索引不可用时返回错误提示并记录原因", async () => {
 	const cwd = workspace();
 	const { finder } = recordingFinder([]);
@@ -332,7 +345,7 @@ test("ffgrep 拒绝把 ssh:// 目标交给任何工具", async () => {
 		undefined,
 		ctx,
 	);
-	ok(textOf(result).includes("exec approval"));
+	ok(textOf(result).includes("built-in grep"), textOf(result));
 	strictEqual(acquired.length, 0);
 });
 

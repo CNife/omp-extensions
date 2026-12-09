@@ -144,10 +144,18 @@ test("fffind 多模式与 brace 交替提示内置 glob", async () => {
 	const { finder, globCalls } = recordingFinder([]);
 	const { runtime } = runtimeWith(finder);
 	const { ctx } = contextWith(cwd);
-	const multi = await createGlobTool(runtime).execute("t1", { path: "src;docs" }, undefined, undefined, ctx);
-	ok(textOf(multi).includes("built-in glob"), textOf(multi));
-	const brace = await createGlobTool(runtime).execute("t2", { pattern: "*.{ts,tsx}" }, undefined, undefined, ctx);
-	ok(textOf(brace).includes("built-in glob"), textOf(brace));
+	const tool = createGlobTool(runtime);
+	for (const params of [
+		{ path: "src;docs" },
+		{ path: "src;" },
+		{ pattern: "*.{ts,tsx}" },
+		{ pattern: "*.ts;*.md" },
+		{ pattern: "src/a.ts:10-20" },
+		{ pattern: "src/a.ts:raw" },
+	]) {
+		const text = textOf(await tool.execute("t", params, undefined, undefined, ctx));
+		ok(text.includes("built-in glob"), `${JSON.stringify(params)}: ${text}`);
+	}
 	strictEqual(globCalls.length, 0);
 });
 
@@ -203,8 +211,11 @@ test("fffind 拒绝把 ssh:// 目标交给任何工具", async () => {
 	const { finder } = recordingFinder([]);
 	const { runtime } = runtimeWith(finder);
 	const { ctx } = contextWith(cwd);
-	const result = await createGlobTool(runtime).execute("t1", { path: "ssh://host/etc" }, undefined, undefined, ctx);
-	ok(textOf(result).includes("exec approval"));
+	const tool = createGlobTool(runtime);
+	for (const params of [{ path: "ssh://host/etc" }, { pattern: "ssh://host/*.ts" }]) {
+		const text = textOf(await tool.execute("t1", params, undefined, undefined, ctx));
+		ok(text.includes("built-in glob"), `${JSON.stringify(params)}: ${text}`);
+	}
 });
 
 test("fffind 索引不可用时返回错误提示并记录原因", async () => {

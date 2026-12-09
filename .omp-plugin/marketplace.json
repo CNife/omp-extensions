@@ -53,7 +53,7 @@
       "name": "fff",
       "description": "FFF 原生索引驱动的附加 ffgrep / fffind：不覆盖内置 grep / glob，只处理普通文件，frecency/git 排序",
       "source": "./plugins/fff",
-      "version": "0.2.0"
+      "version": "0.2.1"
     }
   ]
 }

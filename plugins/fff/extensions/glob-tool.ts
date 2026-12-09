@@ -86,7 +86,7 @@ export function createGlobTool(runtime: FffRuntime): ToolDefinition {
 			"Find files by glob or fuzzy name with FFF (frecency-ranked, git-aware). " +
 			"`pattern` takes a glob or a bare name fragment; `path` scopes the search. " +
 			"Returns up to 200 paths per page plus a cursor. Only plain workspace paths and patterns are handled; " +
-			"internal URLs, `;` multi-targets, dotfile patterns, brace alternation, and `gitignore: false` are refused with a pointer to the built-in glob.",
+			"internal URLs (including `ssh://`), `:N-M` / `:raw` selectors, `;` multi-targets, dotfile patterns, brace alternation, and `gitignore: false` are refused with a pointer to the built-in glob.",
 		parameters: GLOB_SCHEMA,
 		loadMode: "essential",
 		approval: "read",

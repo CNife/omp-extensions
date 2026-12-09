@@ -20,7 +20,7 @@ export const GREP_SCHEMA = z.object({
 	skip: z.number().int().min(0).describe("Files to skip before the page window (native-compatible paging).").optional().nullable(),
 	exclude: z
 		.union([z.string(), z.array(z.string())])
-		.describe("Glob/dir constraints to exclude, e.g. `test/` or `*.min.js`. `!` prefix optional.")
+		.describe("Glob/dir constraints to exclude, e.g. `test/` or `*.min.js`. `!`-prefixed entries are refused (use the built-in grep).")
 		.optional(),
 	context: z.number().int().min(0).describe("Context lines before and after each match (0-20).").optional(),
 	limit: z.number().int().min(1).describe("Max distinct files in one page (default 20, max 50).").optional(),

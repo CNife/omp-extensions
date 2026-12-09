@@ -9,6 +9,7 @@ import {
 	LINE_SELECTOR,
 	looksLikeMultipleGlobs,
 	pathEntries,
+	pathTargets,
 	type GlobParams,
 	type GrepParams,
 } from "./params.ts";
@@ -18,7 +19,6 @@ export type UnsupportedReason =
 	| "fs-root"
 	| "home-dir"
 	| "internal-url"
-	| "exec-tier-url"
 	| "line-selector"
 	| "multi-path"
 	| "exclude-entry"
@@ -30,14 +30,11 @@ export type UnsupportedReason =
 	| "hidden-not-indexed"
 	| "brace-alternation";
 
-const EXEC_URL = /^ssh:\/\//i;
-
 const REASON_TEXT: Record<UnsupportedReason, string> = {
 	disabled: "a disabled fff plugin",
 	"fs-root": "the filesystem root",
 	"home-dir": "the home directory",
-	"internal-url": "internal URLs",
-	"exec-tier-url": "ssh:// targets",
+	"internal-url": "internal URLs (including ssh://)",
 	"line-selector": ":N-M and :raw line selectors",
 	"multi-path": "`;`-separated multiple targets",
 	"exclude-entry": "`!` exclude entries",
@@ -83,14 +80,15 @@ export function isGitRepoWorkspace(cwd: string): boolean {
 	}
 }
 
-function commonReason(entries: readonly string[], ctx: UnsupportedContext): UnsupportedReason | undefined {
-	for (const entry of entries) {
-		if (EXEC_URL.test(entry)) return "exec-tier-url";
-	}
+function commonReason(
+	entries: readonly string[],
+	rawTargets: readonly string[],
+	ctx: UnsupportedContext,
+): UnsupportedReason | undefined {
 	if (!ctx.enabled) return "disabled";
 	if (dirname(ctx.cwd) === ctx.cwd) return "fs-root";
 	if (ctx.cwd === ctx.homeDir) return "home-dir";
-	if (entries.length > 1) return "multi-path";
+	if (rawTargets.some((target) => target.includes(";")) || entries.length > 1) return "multi-path";
 	for (const entry of entries) {
 		if (INTERNAL_URL.test(entry)) return "internal-url";
 		if (entry.startsWith("!")) return "exclude-entry";
@@ -112,13 +110,14 @@ function commonReason(entries: readonly string[], ctx: UnsupportedContext): Unsu
 }
 
 export function grepUnsupportedReason(
-	params: Pick<GrepParams, "pattern" | "path" | "gitignore">,
+	params: Pick<GrepParams, "pattern" | "path" | "gitignore" | "exclude">,
 	ctx: UnsupportedContext,
 ): UnsupportedReason | undefined {
 	const entries = pathEntries(params.path);
 	const effective = entries.length > 0 ? entries : ["."];
-	const reason = commonReason(effective, ctx);
+	const reason = commonReason(effective, pathTargets(params.path), ctx);
 	if (reason !== undefined) return reason;
+	if (pathEntries(params.exclude).some((entry) => entry.startsWith("!"))) return "exclude-entry";
 	if (!isGitRepoWorkspace(ctx.cwd)) return "hidden-not-indexed";
 	if (params.gitignore === false) return "gitignore-off";
 	if (params.pattern.includes("\n") || params.pattern.includes("\\n")) return "multiline";
@@ -131,14 +130,15 @@ export function globUnsupportedReason(
 ): UnsupportedReason | undefined {
 	const entries = pathEntries(params.path);
 	const pattern = params.pattern?.trim();
-	if (pattern !== undefined && pattern.length > 0 && EXEC_URL.test(pattern)) return "exec-tier-url";
 	const effective = entries.length > 0 ? entries : pattern !== undefined && pattern.length > 0 ? [] : ["."];
-	const reason = commonReason(effective, ctx);
+	const reason = commonReason(effective, pathTargets(params.path), ctx);
 	if (reason !== undefined) return reason;
 	if (params.gitignore === false) return "gitignore-off";
 	if (entries.some(looksLikeMultipleGlobs)) return "multi-path";
 	if (pattern !== undefined && pattern.length > 0) {
 		if (INTERNAL_URL.test(pattern)) return "internal-url";
+		if (LINE_SELECTOR.test(pattern)) return "line-selector";
+		if (pattern.includes(";")) return "multi-path";
 		if (isStandaloneTarget(pattern) && (pattern.startsWith("~") || !isWithinWorkspace(pattern, ctx.cwd))) return "outside-workspace";
 		if (pattern.startsWith("!")) return "exclude-entry";
 		if (hasHiddenSegment(pattern)) return "hidden-path";
@@ -149,9 +149,6 @@ export function globUnsupportedReason(
 }
 
 export function unsupportedMessage(tool: "grep" | "glob", reason: UnsupportedReason): string {
-	if (reason === "exec-tier-url") {
-		return "Refusing to search an ssh:// target without exec approval; use bash for remote access.";
-	}
 	return `ff${tool === "grep" ? "grep" : "find"} does not handle ${REASON_TEXT[reason]}; use the built-in ${tool} tool instead.`;
 }
 

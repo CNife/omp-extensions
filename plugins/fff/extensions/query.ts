@@ -31,8 +31,7 @@ export function normalizeExcludes(value: string | readonly string[] | undefined,
 		for (const part of raw.split(/[,\s]+/)) {
 			const trimmed = part.trim();
 			if (trimmed.length === 0) continue;
-			const stripped = trimmed.startsWith("!") ? trimmed.slice(1) : trimmed;
-			const normalized = normalizePathConstraint(stripped, cwd);
+			const normalized = normalizePathConstraint(trimmed, cwd);
 			if (normalized !== null && normalized.length > 0) out.push(`!${normalized}`);
 		}
 	}

@@ -29,21 +29,20 @@ export function isStandaloneTarget(value: string): boolean {
 	return INTERNAL_URL.test(value) || isAbsolute(value) || /^~(?=$|[\\/])/.test(value);
 }
 
-export function pathEntries(value: string | readonly string[] | undefined | null): string[] {
+export function pathTargets(value: string | readonly string[] | undefined | null): string[] {
 	if (value === undefined || value === null) return [];
-	const raw = Array.isArray(value) ? value : [value as string];
+	return Array.isArray(value) ? [...value] : [value as string];
+}
+
+export function pathEntries(value: string | readonly string[] | undefined | null): string[] {
 	const entries: string[] = [];
-	for (const item of raw) {
+	for (const item of pathTargets(value)) {
 		for (const part of item.split(";")) {
 			const trimmed = part.trim();
 			if (trimmed.length > 0) entries.push(trimmed);
 		}
 	}
 	return entries;
-}
-
-export function excludes(value: string | readonly string[] | undefined | null): string[] {
-	return pathEntries(value).map((entry) => (entry.startsWith("!") ? entry.slice(1) : entry));
 }
 
 export function hasHiddenSegment(entry: string): boolean {
