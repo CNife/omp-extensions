@@ -217,9 +217,17 @@ export function createGrepTool(runtime: FffRuntime): ToolDefinition {
 				notices.push(`Invalid regex (${regexFallbackError}); matched literally instead.`);
 			}
 			if (more) {
-				const total = next === null ? `${offset + groups.length}` : `${offset + groups.length}+`;
-				const nextHint = stored === undefined ? ` Use skip=${offset + window.length} for the next page.` : "";
-				notices.push(`Showing files ${offset + 1}-${offset + window.length} of ${total}.${nextHint}`);
+				if (window.length === 0 && groups.length === 0) {
+					notices.push(
+						target === null
+							? "No matches in the index pages fetched so far"
+							: `No matches for ${target} in the index pages fetched so far`,
+					);
+				} else {
+					const total = next === null ? `${offset + groups.length}` : `${offset + groups.length}+`;
+					const nextHint = stored === undefined ? ` Use skip=${offset + window.length} for the next page.` : "";
+					notices.push(`Showing files ${offset + 1}-${offset + window.length} of ${total}.${nextHint}`);
+				}
 				const token = runtime.cursors.store(scope, {
 					query: effectiveQuery,
 					cursor: next,
@@ -236,7 +244,7 @@ export function createGrepTool(runtime: FffRuntime): ToolDefinition {
 
 			const body =
 				window.length === 0
-					? target !== null && groups.length === 0 && offset === 0
+					? target !== null && groups.length === 0 && offset === 0 && next === null
 						? unindexedMessage("grep", target)
 						: "No matches found"
 					: formatGrepMatches(window.map(([path, matches]) => ({ path, matches })));

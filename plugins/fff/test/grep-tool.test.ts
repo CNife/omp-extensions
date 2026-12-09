@@ -262,6 +262,33 @@ test("ffgrep 显式文件只保留该文件的结果，未收录时提示内置 
 	ok(fallbackText.includes("src/a.ts"), fallbackText);
 });
 
+test("ffgrep 显式文件尚未取到时先提示续页，取回后返回命中", async () => {
+	const cwd = workspace();
+	writeFileSync(join(cwd, "Makefile"), "all:\n\tbeta\n");
+	const decoys = [grepMatch("a/Makefile", 1, "beta"), grepMatch("b/Makefile", 1, "beta")];
+	const finder = fakeFinder({
+		grep(_query: string, options?: GrepOptions) {
+			const cursor = (options?.cursor as unknown as number | undefined) ?? 0;
+			const items = cursor < 4 ? decoys : [grepMatch("Makefile", 2, "beta")];
+			const next = cursor < 4 ? ((cursor + 1) as unknown as GrepCursor) : null;
+			return { ok: true, value: grepResult(items, next) };
+		},
+	});
+	const { runtime } = runtimeWith(finder);
+	const { ctx } = contextWith(cwd);
+	const tool = createGrepTool(runtime);
+	const first = await tool.execute("t1", { pattern: "beta", path: "Makefile" }, undefined, undefined, ctx);
+	const firstText = textOf(first);
+	ok(!firstText.includes("may not be indexed"), firstText);
+	ok(!firstText.includes("built-in grep"), firstText);
+	const token = /cursor="([^"]+)"/.exec(firstText)?.[1];
+	ok(token, firstText);
+	const second = await tool.execute("t2", { pattern: "beta", cursor: token }, undefined, undefined, ctx);
+	deepStrictEqual(detailsOf(second).files, ["Makefile"]);
+	ok(textOf(second).includes("*2|beta"), textOf(second));
+	ok(!textOf(second).includes("may not be indexed"), textOf(second));
+});
+
 test("ffgrep 续页不拆分跨页文件的剩余匹配", async () => {
 	const cwd = workspace();
 	const pages = [
