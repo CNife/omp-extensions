@@ -3,7 +3,7 @@ import { test } from "node:test";
 import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { GrepCursor, GrepOptions } from "@ff-labs/fff-node";
+import type { GrepCursor, GrepMatch, GrepOptions } from "@ff-labs/fff-node";
 import { createGrepTool } from "../extensions/grep-tool.ts";
 import { contextWith, detailsOf, fakeFinder, grepMatch, grepResult, runtimeWith, textOf } from "./helpers.ts";
 
@@ -15,7 +15,7 @@ function workspace(): string {
 	return cwd;
 }
 
-function recordingFinder(items: ReturnType<typeof grepMatch>[], nextCursor: GrepCursor | null = null) {
+function recordingFinder(items: GrepMatch[], nextCursor: GrepCursor | null = null) {
 	const calls: { query: string; options: GrepOptions }[] = [];
 	const finder = fakeFinder({
 		grep(query: string, options?: GrepOptions) {
@@ -26,14 +26,14 @@ function recordingFinder(items: ReturnType<typeof grepMatch>[], nextCursor: Grep
 	return { finder, calls };
 }
 
-test("grep 走 FFF：git-aware 文件头、行号、分组树", async () => {
+test("ffgrep 走 FFF：git-aware 文件头、行号、分组树", async () => {
 	const cwd = workspace();
 	const { finder } = recordingFinder([
 		grepMatch("src/a.ts", 2, "const beta = 1;", { gitStatus: "modified" }),
 		grepMatch("docs/b.md", 1, "beta doc"),
 	]);
 	const { runtime } = runtimeWith(finder);
-	const { ctx, nativeCalls } = contextWith(cwd);
+	const { ctx } = contextWith(cwd);
 	const result = await createGrepTool(runtime).execute("t1", { pattern: "beta" }, undefined, undefined, ctx);
 	const text = textOf(result);
 	ok(text.includes("# src/"));
@@ -41,12 +41,11 @@ test("grep 走 FFF：git-aware 文件头、行号、分组树", async () => {
 	ok(text.includes("*2|const beta = 1;"));
 	ok(text.includes("## b.md"));
 	ok(text.indexOf("# src/") < text.indexOf("# docs/"));
-	strictEqual(nativeCalls.length, 0);
 	strictEqual(detailsOf(result).engine, "fff");
 	strictEqual(detailsOf(result).fileCount, 2);
 });
 
-test("grep 上下文行号从匹配行回推", async () => {
+test("ffgrep 上下文行号从匹配行回推", async () => {
 	const cwd = workspace();
 	const { finder } = recordingFinder([
 		grepMatch("src/a.ts", 5, "hit", { contextBefore: ["a", "b"], contextAfter: ["c"] }),
@@ -60,7 +59,7 @@ test("grep 上下文行号从匹配行回推", async () => {
 	ok(text.includes(" 6|c"));
 });
 
-test("grep 发送 regex 模式、大小写与排除约束", async () => {
+test("ffgrep 发送 regex 模式、大小写与排除约束", async () => {
 	const cwd = workspace();
 	const { finder, calls } = recordingFinder([grepMatch("src/a.ts", 1, "beta")]);
 	const { runtime } = runtimeWith(finder);
@@ -80,7 +79,7 @@ test("grep 发送 regex 模式、大小写与排除约束", async () => {
 	strictEqual(calls[0]!.query, "src/ !test/ (?i)beta");
 });
 
-test("grep skip 按文件窗口分页，且单页内每文件截断", async () => {
+test("ffgrep skip 按文件窗口分页，且单页内每文件截断", async () => {
 	const cwd = workspace();
 	const { finder, calls } = recordingFinder([
 		grepMatch("src/a.ts", 1, "beta"),
@@ -97,7 +96,7 @@ test("grep skip 按文件窗口分页，且单页内每文件截断", async () =
 	ok((calls[0]!.options.pageSize ?? 0) >= 201);
 });
 
-test("grep cursor 续页复用查询与分页参数", async () => {
+test("ffgrep cursor 续页复用查询与分页参数", async () => {
 	const cwd = workspace();
 	const hashes = { __brand: "GrepCursor", _offset: 3 } as unknown as GrepCursor;
 	const pages = [[grepMatch("src/a.ts", 1, "beta")], [grepMatch("src/b.ts", 1, "beta")]];
@@ -124,7 +123,7 @@ test("grep cursor 续页复用查询与分页参数", async () => {
 	strictEqual(last.query, calls[0]!.query);
 });
 
-test("grep 分页保留已取回但未展示的文件，不跳号", async () => {
+test("ffgrep 分页保留已取回但未展示的文件，不跳号", async () => {
 	const cwd = workspace();
 	const files = Array.from({ length: 201 }, (_, index) => grepMatch(`src/f${String(index).padStart(3, "0")}.ts`, 1, "beta"));
 	const finder = fakeFinder({
@@ -150,7 +149,7 @@ test("grep 分页保留已取回但未展示的文件，不跳号", async () => 
 	deepStrictEqual(seen, files.map((file) => file.relativePath));
 });
 
-test("grep cursor 绑定工作区", async () => {
+test("ffgrep cursor 绑定工作区", async () => {
 	const cursor = { __brand: "GrepCursor", _offset: 3 } as unknown as GrepCursor;
 	const { finder } = recordingFinder([grepMatch("src/a.ts", 1, "beta")], cursor);
 	const { runtime } = runtimeWith(finder);
@@ -164,7 +163,7 @@ test("grep cursor 绑定工作区", async () => {
 	ok(textOf(continued).includes("Unknown cursor"));
 });
 
-test("grep 对未知 cursor 报错而不是静默重查", async () => {
+test("ffgrep 对未知 cursor 报错而不是静默重查", async () => {
 	const cwd = workspace();
 	const { finder } = recordingFinder([]);
 	const { runtime } = runtimeWith(finder);
@@ -173,11 +172,11 @@ test("grep 对未知 cursor 报错而不是静默重查", async () => {
 	ok(text.includes("Unknown cursor"));
 });
 
-test("grep 内部 URL 无损回落原生，参数原样传递", async () => {
+test("ffgrep 对内部 URL 提示改用内置 grep，不触碰索引", async () => {
 	const cwd = workspace();
 	const { finder } = recordingFinder([]);
-	const { runtime } = runtimeWith(finder);
-	const { ctx, nativeCalls } = contextWith(cwd);
+	const { runtime, acquired } = runtimeWith(finder);
+	const { ctx } = contextWith(cwd);
 	const result = await createGrepTool(runtime).execute(
 		"t1",
 		{ pattern: "beta", path: "skill://foo", case: true, skip: 2 },
@@ -185,47 +184,63 @@ test("grep 内部 URL 无损回落原生，参数原样传递", async () => {
 		undefined,
 		ctx,
 	);
-	strictEqual(textOf(result), "native result");
-	deepStrictEqual(nativeCalls, [{ pattern: "beta", path: "skill://foo", case: true, skip: 2 }]);
+	ok(textOf(result).includes("built-in grep"), textOf(result));
+	strictEqual(acquired.length, 0);
 });
 
-test("grep 回落时把 exclude 映射成原生 ! 条目，并丢弃 FFF 专属参数", async () => {
+test("ffgrep 对 gitignore:false 与排除条目提示改用内置 grep", async () => {
 	const cwd = workspace();
 	const { finder } = recordingFinder([]);
-	const { runtime } = runtimeWith(finder);
-	const { ctx, nativeCalls } = contextWith(cwd);
-	await createGrepTool(runtime).execute(
+	const { runtime, acquired } = runtimeWith(finder);
+	const { ctx } = contextWith(cwd);
+	const gitignore = await createGrepTool(runtime).execute(
 		"t1",
 		{ pattern: "beta", gitignore: false, exclude: ["test/"], context: 3, limit: 5 },
 		undefined,
 		undefined,
 		ctx,
 	);
-	deepStrictEqual(nativeCalls, [{ pattern: "beta", path: "!test/", gitignore: false }]);
+	ok(textOf(gitignore).includes("built-in grep"), textOf(gitignore));
+	const excluded = await createGrepTool(runtime).execute("t2", { pattern: "beta", path: "!test" }, undefined, undefined, ctx);
+	ok(textOf(excluded).includes("built-in grep"), textOf(excluded));
+	strictEqual(acquired.length, 0);
 });
 
-test("grep 索引不可用时回落原生并记录一次原因", async () => {
+test("ffgrep 拒绝 `!` exclude 与尾随分号的多目标", async () => {
+	const cwd = workspace();
+	const { finder } = recordingFinder([grepMatch("src/a.ts", 1, "beta")]);
+	const { runtime, acquired } = runtimeWith(finder);
+	const { ctx } = contextWith(cwd);
+	const tool = createGrepTool(runtime);
+	for (const params of [{ pattern: "beta", exclude: "!test/" }, { pattern: "beta", path: "src;" }]) {
+		const text = textOf(await tool.execute("t", params, undefined, undefined, ctx));
+		ok(text.includes("built-in grep"), `${JSON.stringify(params)}: ${text}`);
+	}
+	strictEqual(acquired.length, 0);
+});
+
+test("ffgrep 索引不可用时返回错误提示并记录原因", async () => {
 	const cwd = workspace();
 	const { finder } = recordingFinder([]);
 	const { runtime, logs } = runtimeWith(finder, { failWith: new Error("native binary missing") });
-	const { ctx, nativeCalls } = contextWith(cwd);
+	const { ctx } = contextWith(cwd);
 	const result = await createGrepTool(runtime).execute("t1", { pattern: "beta" }, undefined, undefined, ctx);
-	strictEqual(textOf(result), "native result");
-	strictEqual(nativeCalls.length, 1);
+	ok(textOf(result).includes("fff index unavailable"), textOf(result));
+	ok(textOf(result).includes("built-in grep"), textOf(result));
 	ok(logs[0]?.includes("native binary missing"));
 });
 
-test("grep FFF 调用报错时回落原生", async () => {
+test("ffgrep FFF 调用报错时返回错误提示", async () => {
 	const cwd = workspace();
 	const finder = fakeFinder({ grep: () => ({ ok: false, error: "query parse error" }) });
 	const { runtime, logs } = runtimeWith(finder);
-	const { ctx, nativeCalls } = contextWith(cwd);
-	await createGrepTool(runtime).execute("t1", { pattern: "beta" }, undefined, undefined, ctx);
-	strictEqual(nativeCalls.length, 1);
+	const { ctx } = contextWith(cwd);
+	const result = await createGrepTool(runtime).execute("t1", { pattern: "beta" }, undefined, undefined, ctx);
+	ok(textOf(result).includes("built-in grep"), textOf(result));
 	ok(logs[0]?.includes("query parse error"));
 });
 
-test("grep 空模式直接报错，不触碰索引", async () => {
+test("ffgrep 空模式直接报错，不触碰索引", async () => {
 	const cwd = workspace();
 	const { runtime, acquired } = runtimeWith(fakeFinder());
 	const { ctx } = contextWith(cwd);
@@ -234,17 +249,49 @@ test("grep 空模式直接报错，不触碰索引", async () => {
 	strictEqual(acquired.length, 0);
 });
 
-test("grep 显式文件在 FFF 零命中时回落原生", async () => {
+test("ffgrep 显式文件只保留该文件的结果，未收录时提示内置 grep", async () => {
 	const cwd = workspace();
-	const { finder } = recordingFinder([]);
+	const { finder } = recordingFinder([grepMatch("src/other.ts", 1, "beta")]);
 	const { runtime } = runtimeWith(finder);
-	const { ctx, nativeCalls } = contextWith(cwd);
-	const result = await createGrepTool(runtime).execute("t1", { pattern: "beta", path: "src/a.ts" }, undefined, undefined, ctx);
-	strictEqual(textOf(result), "native result");
-	deepStrictEqual(nativeCalls, [{ pattern: "beta", path: "src/a.ts" }]);
+	const { ctx } = contextWith(cwd);
+	const tool = createGrepTool(runtime);
+	const fallback = await tool.execute("t1", { pattern: "beta", path: "src/a.ts" }, undefined, undefined, ctx);
+	const fallbackText = textOf(fallback);
+	ok(!fallbackText.includes("other.ts"), fallbackText);
+	ok(fallbackText.includes("built-in grep"), fallbackText);
+	ok(fallbackText.includes("src/a.ts"), fallbackText);
 });
 
-test("grep 续页不拆分跨页文件的剩余匹配", async () => {
+test("ffgrep 显式文件尚未取到时先提示续页，取回后返回命中", async () => {
+	const cwd = workspace();
+	writeFileSync(join(cwd, "Makefile"), "all:\n\tbeta\n");
+	const decoys = [grepMatch("a/Makefile", 1, "beta"), grepMatch("b/Makefile", 1, "beta")];
+	const finder = fakeFinder({
+		grep(_query: string, options?: GrepOptions) {
+			const cursor = (options?.cursor as unknown as number | undefined) ?? 0;
+			const items = cursor < 4 ? decoys : [grepMatch("Makefile", 2, "beta")];
+			const next = cursor < 4 ? ((cursor + 1) as unknown as GrepCursor) : null;
+			return { ok: true, value: grepResult(items, next) };
+		},
+	});
+	const { runtime } = runtimeWith(finder);
+	const { ctx } = contextWith(cwd);
+	const tool = createGrepTool(runtime);
+	const first = await tool.execute("t1", { pattern: "beta", path: "Makefile" }, undefined, undefined, ctx);
+	const firstText = textOf(first);
+	ok(!firstText.includes("may not be indexed"), firstText);
+	ok(!firstText.includes("built-in grep"), firstText);
+	ok(!firstText.includes("No matches found"), firstText);
+	ok(firstText.includes("more index pages remain"), firstText);
+	const token = /cursor="([^"]+)"/.exec(firstText)?.[1];
+	ok(token, firstText);
+	const second = await tool.execute("t2", { pattern: "beta", cursor: token }, undefined, undefined, ctx);
+	deepStrictEqual(detailsOf(second).files, ["Makefile"]);
+	ok(textOf(second).includes("*2|beta"), textOf(second));
+	ok(!textOf(second).includes("may not be indexed"), textOf(second));
+});
+
+test("ffgrep 续页不拆分跨页文件的剩余匹配", async () => {
 	const cwd = workspace();
 	const pages = [
 		[grepMatch("src/a.ts", 1, "beta"), grepMatch("src/a.ts", 2, "beta")],
@@ -269,7 +316,7 @@ test("grep 续页不拆分跨页文件的剩余匹配", async () => {
 	deepStrictEqual(detailsOf(second).files, ["src/b.ts"]);
 });
 
-test("grep 大 skip 跨多次取页时不会丢失剩余跳过数量", async () => {
+test("ffgrep 大 skip 跨多次取页时不会丢失剩余跳过数量", async () => {
 	const cwd = workspace();
 	const files = Array.from({ length: 10050 }, (_, index) => grepMatch(`src/f${String(index).padStart(5, "0")}.ts`, 1, "beta"));
 	const finder = fakeFinder({
@@ -292,7 +339,7 @@ test("grep 大 skip 跨多次取页时不会丢失剩余跳过数量", async () 
 	strictEqual(detailsOf(second).fileCount, 20);
 });
 
-test("grep 重试同一 cursor 得到相同页面且不污染已签发状态", async () => {
+test("ffgrep 重试同一 cursor 得到相同页面且不污染已签发状态", async () => {
 	const cwd = workspace();
 	const pages = [
 		[grepMatch("src/a.ts", 1, "beta")],
@@ -319,11 +366,11 @@ test("grep 重试同一 cursor 得到相同页面且不污染已签发状态", a
 	strictEqual(detailsOf(again).matchCount, 2);
 });
 
-test("grep 拒绝把 ssh:// 目标回落给原生工具", async () => {
+test("ffgrep 拒绝把 ssh:// 目标交给任何工具", async () => {
 	const cwd = workspace();
 	const { finder } = recordingFinder([]);
-	const { runtime } = runtimeWith(finder);
-	const { ctx, nativeCalls } = contextWith(cwd);
+	const { runtime, acquired } = runtimeWith(finder);
+	const { ctx } = contextWith(cwd);
 	const result = await createGrepTool(runtime).execute(
 		"t1",
 		{ pattern: "secret", path: "ssh://host/etc/shadow" },
@@ -331,11 +378,11 @@ test("grep 拒绝把 ssh:// 目标回落给原生工具", async () => {
 		undefined,
 		ctx,
 	);
-	ok(textOf(result).includes("exec approval"));
-	strictEqual(nativeCalls.length, 0);
+	ok(textOf(result).includes("built-in grep"), textOf(result));
+	strictEqual(acquired.length, 0);
 });
 
-test("grep cursor 保留原始 context 与单文件 perFile", async () => {
+test("ffgrep cursor 保留原始 context 与单文件 perFile", async () => {
 	const cwd = workspace();
 	const calls: { query: string; options: GrepOptions }[] = [];
 	const finder = fakeFinder({
@@ -360,7 +407,7 @@ test("grep cursor 保留原始 context 与单文件 perFile", async () => {
 	strictEqual(last.query, calls[0]!.query);
 });
 
-test("grep 到达单文件上限后的续页不重复输出已展示文件", async () => {
+test("ffgrep 到达单文件上限后的续页不重复输出已展示文件", async () => {
 	const cwd = workspace();
 	const pages = [
 		Array.from({ length: 10 }, (_, index) => grepMatch("src/a.ts", index + 1, "beta")),
@@ -386,7 +433,7 @@ test("grep 到达单文件上限后的续页不重复输出已展示文件", asy
 	strictEqual(detailsOf(second).matchCount, 1);
 });
 
-test("grep 输出保留 FFF 排序而不是按目录重排", async () => {
+test("ffgrep 输出保留 FFF 排序而不是按目录重排", async () => {
 	const cwd = workspace();
 	const { finder } = recordingFinder([
 		grepMatch("src/a.ts", 1, "beta"),
@@ -402,7 +449,7 @@ test("grep 输出保留 FFF 排序而不是按目录重排", async () => {
 	strictEqual(text.split("# src/").length - 1, 2);
 });
 
-test("grep 大 skip 跨页时不重复计算已跳过的半文件", async () => {
+test("ffgrep 大 skip 跨页时不重复计算已跳过的半文件", async () => {
 	const cwd = workspace();
 	const total = 10050;
 	const matches = Array.from({ length: total }, (_, index) =>

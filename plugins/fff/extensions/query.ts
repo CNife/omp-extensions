@@ -1,6 +1,6 @@
 import { isAbsolute, relative, resolve, sep } from "node:path";
 
-export function normalizePathConstraint(value: string, cwd: string): string | null {
+export function normalizePathConstraint(value: string, cwd: string, isFile = false): string | null {
 	let trimmed = value.trim();
 	if (trimmed.length === 0) return trimmed;
 	if (isAbsolute(trimmed)) {
@@ -18,6 +18,7 @@ export function normalizePathConstraint(value: string, cwd: string): string | nu
 	}
 	if (trimmed.startsWith("/") || trimmed.endsWith("/")) return trimmed;
 	if (/[*?[{]/.test(trimmed)) return trimmed;
+	if (isFile) return `**/${trimmed}`;
 	const lastSegment = trimmed.split("/").pop() ?? "";
 	if (/\.[a-zA-Z][a-zA-Z0-9]{0,9}$/.test(lastSegment)) return trimmed;
 	return `${trimmed}/`;
@@ -31,8 +32,7 @@ export function normalizeExcludes(value: string | readonly string[] | undefined,
 		for (const part of raw.split(/[,\s]+/)) {
 			const trimmed = part.trim();
 			if (trimmed.length === 0) continue;
-			const stripped = trimmed.startsWith("!") ? trimmed.slice(1) : trimmed;
-			const normalized = normalizePathConstraint(stripped, cwd);
+			const normalized = normalizePathConstraint(trimmed, cwd);
 			if (normalized !== null && normalized.length > 0) out.push(`!${normalized}`);
 		}
 	}
@@ -44,10 +44,11 @@ export function buildGrepQuery(
 	pattern: string,
 	exclude: string | readonly string[] | undefined,
 	cwd: string,
+	pathIsFile = false,
 ): string {
 	const parts: string[] = [];
 	if (path !== undefined) {
-		const constraint = normalizePathConstraint(path, cwd);
+		const constraint = normalizePathConstraint(path, cwd, pathIsFile);
 		if (constraint !== null && constraint.length > 0) parts.push(constraint);
 	}
 	parts.push(...normalizeExcludes(exclude, cwd));

@@ -154,19 +154,10 @@ export function runtimeWith(finder: FileFinderApi, options: { config?: FffConfig
 
 export interface ContextFixture {
 	ctx: ExtensionContext;
-	nativeCalls: Record<string, unknown>[];
 }
 
-export function contextWith(cwd: string, nativeResult?: { content: { type: "text"; text: string }[] }): ContextFixture {
-	const nativeCalls: Record<string, unknown>[] = [];
-	const ctx = {
-		cwd,
-		invokeTool: async (params: Record<string, unknown>) => {
-			nativeCalls.push(params);
-			return nativeResult ?? { content: [{ type: "text", text: "native result" }] };
-		},
-	} as unknown as ExtensionContext;
-	return { ctx, nativeCalls };
+export function contextWith(cwd: string): ContextFixture {
+	return { ctx: { cwd } as unknown as ExtensionContext };
 }
 
 export function textOf(result: { content: { type: string; text?: string }[] }): string {

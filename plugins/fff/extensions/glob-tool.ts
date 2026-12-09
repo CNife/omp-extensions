@@ -3,17 +3,16 @@ import type { AgentToolResult, ExtensionContext, ToolDefinition } from "@oh-my-p
 import { statSync } from "node:fs";
 import { isAbsolute, resolve } from "node:path";
 import type { FileItem, SearchOptions } from "@ff-labs/fff-node";
-import { globFallbackReason, isGitRepoWorkspace } from "./fallback.ts";
 import { fileAnnotation, formatGlobPaths } from "./format.ts";
-import { invokeNative, toNativeGlobParams, type GlobParams } from "./native.ts";
-import { GLOB_META, isStandaloneTarget, pathEntries } from "./params.ts";
+import { GLOB_META, isStandaloneTarget, pathEntries, type GlobParams } from "./params.ts";
 import type { FffRuntime } from "./runtime.ts";
+import { globUnsupportedReason, indexFailureMessage, isGitRepoWorkspace, unindexedMessage, unsupportedMessage } from "./unsupported.ts";
 
 export const GLOB_SCHEMA = z.object({
 	pattern: z.string().describe("Glob (`*.ts`, `src/**/*.rs`) or a bare name fragment (`sdk.ts`, `fff`) for FFF fuzzy lookup.").optional(),
 	path: z.string().describe("Directory or path to search in. Without `pattern`, a glob inside it is honoured (`src`, `src/**/*.ts`).").optional(),
 	hidden: z.boolean().describe("Include dotfiles. Default true; false filters them from results.").optional(),
-	gitignore: z.boolean().describe("Respect .gitignore. Default true; false falls back to the native tool.").optional(),
+	gitignore: z.boolean().describe("Respect .gitignore. Default true; false is refused (use the built-in glob).").optional(),
 	limit: z.number().int().min(1).describe("Max paths in one page (default 200, max 200).").optional(),
 	cursor: z.string().describe("Opaque cursor from a previous result to fetch the next page.").optional(),
 });
@@ -81,13 +80,13 @@ function isHiddenPath(path: string): boolean {
 
 export function createGlobTool(runtime: FffRuntime): ToolDefinition {
 	return {
-		name: "glob",
-		label: "Glob",
+		name: "fffind",
+		label: "FFF Find",
 		description:
 			"Find files by glob or fuzzy name with FFF (frecency-ranked, git-aware). " +
 			"`pattern` takes a glob or a bare name fragment; `path` scopes the search. " +
-			"Returns up to 200 paths per page plus a cursor. Falls back to the native glob for internal URLs, " +
-			"multi-pattern `;` calls, dotfile patterns, and searches outside .gitignore.",
+			"Returns up to 200 paths per page plus a cursor. Only plain workspace paths and patterns are handled; " +
+			"internal URLs (including `ssh://`), `:N-M` / `:raw` selectors, `;` multi-targets, dotfile patterns, brace alternation, and `gitignore: false` are refused with a pointer to the built-in glob.",
 		parameters: GLOB_SCHEMA,
 		loadMode: "essential",
 		approval: "read",
@@ -99,18 +98,14 @@ export function createGlobTool(runtime: FffRuntime): ToolDefinition {
 			ctx: ExtensionContext,
 		): Promise<AgentToolResult<unknown>> {
 			const cwd = ctx.cwd || process.cwd();
-			const fallback = () => invokeNative(ctx, "glob", toNativeGlobParams(params));
-			const reason = globFallbackReason(params, {
+			const reason = globUnsupportedReason(params, {
 				cwd,
 				homeDir: runtime.homeDir(),
 				enabled: runtime.config().enabled,
 			});
-			if (reason === "exec-tier-url") {
-				return textResult("Refusing to search an ssh:// target without exec approval; use bash for remote access.");
-			}
-			if (reason !== undefined) return fallback();
+			if (reason !== undefined) return textResult(unsupportedMessage("glob", reason));
 
-			const scope = `glob:${cwd}`;
+			const scope = `fffind:${cwd}`;
 			const stored = params.cursor === undefined ? undefined : runtime.cursors.get<GlobCursorPayload>(scope, params.cursor);
 			if (params.cursor !== undefined && stored === undefined) {
 				return textResult(`Unknown cursor "${params.cursor}"; rerun the search without cursor.`);
@@ -118,15 +113,18 @@ export function createGlobTool(runtime: FffRuntime): ToolDefinition {
 			const limit = stored?.limit ?? clamp(params.limit ?? DEFAULT_LIMIT, 1, MAX_LIMIT);
 			const hideDotfiles = (stored?.hidden ?? params.hidden ?? true) === false;
 			const request = stored?.request ?? resolveRequest(params.pattern, pathEntries(params.path)[0], cwd);
-			if (!hideDotfiles && request.kind === "glob" && !isGitRepoWorkspace(cwd)) return fallback();
+			if (!hideDotfiles && request.kind === "glob" && !isGitRepoWorkspace(cwd)) {
+				return textResult(unsupportedMessage("glob", "hidden-not-indexed"));
+			}
 
 			if (signal?.aborted) throw new Error("Operation aborted");
 			let finder;
 			try {
 				finder = await runtime.host.acquire(cwd);
 			} catch (error) {
-				runtime.log(`fff glob fell back to native: ${error instanceof Error ? error.message : String(error)}`);
-				return fallback();
+				const message = error instanceof Error ? error.message : String(error);
+				runtime.log(`fff glob unavailable: ${message}`);
+				return textResult(indexFailureMessage("glob", message));
 			}
 
 			let pageIndex = stored?.pageIndex ?? 0;
@@ -137,8 +135,8 @@ export function createGlobTool(runtime: FffRuntime): ToolDefinition {
 				const options: SearchOptions = { pageSize: limit, pageIndex };
 				const result = request.kind === "glob" ? finder.glob(request.query, options) : finder.fileSearch(request.query, options);
 				if (!result.ok) {
-					runtime.log(`fff glob failed, falling back to native: ${result.error}`);
-					return fallback();
+					runtime.log(`fff glob failed: ${result.error}`);
+					return textResult(indexFailureMessage("glob", result.error));
 				}
 				const raw = result.value.items;
 				totalMatched = result.value.totalMatched;
@@ -150,15 +148,18 @@ export function createGlobTool(runtime: FffRuntime): ToolDefinition {
 
 			const window = items.slice(0, limit);
 			const pending = items.slice(window.length);
-			if (stored === undefined && request.kind === "glob" && request.exact === true && window.length === 0) {
-				return fallback();
-			}
 			const more = pending.length > 0 || !exhausted;
 
 			const annotations = new Map(window.map((item) => [item.relativePath, fileAnnotation(item)]));
 			const paths = window.map((item) => item.relativePath);
 			const body =
-				window.length === 0 ? "No files found matching pattern" : formatGlobPaths(paths, (path) => annotations.get(path) ?? "");
+				window.length === 0
+					? more
+						? "No files in the index pages fetched so far; more index pages remain"
+						: request.kind === "glob" && request.exact === true
+							? unindexedMessage("glob", request.query)
+							: "No files found matching pattern"
+					: formatGlobPaths(paths, (path) => annotations.get(path) ?? "");
 			const notices: string[] = [];
 			if (more) {
 				const token = runtime.cursors.store(scope, {

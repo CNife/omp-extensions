@@ -1,14 +1,13 @@
 import { z } from "@oh-my-pi/pi-coding-agent";
 import type { AgentToolResult, ExtensionContext, ToolDefinition } from "@oh-my-pi/pi-coding-agent";
 import { statSync } from "node:fs";
-import { isAbsolute, resolve } from "node:path";
+import { isAbsolute, relative, resolve, sep } from "node:path";
 import type { GrepCursor, GrepMatch } from "@ff-labs/fff-node";
-import { grepFallbackReason } from "./fallback.ts";
 import { formatGrepMatches } from "./format.ts";
-import { invokeNative, toNativeGrepParams, type GrepParams } from "./native.ts";
-import { GLOB_META, pathEntries } from "./params.ts";
+import { GLOB_META, pathEntries, type GrepParams } from "./params.ts";
 import { buildGrepQuery } from "./query.ts";
 import type { FffRuntime } from "./runtime.ts";
+import { grepUnsupportedReason, indexFailureMessage, unindexedMessage, unsupportedMessage } from "./unsupported.ts";
 
 export const GREP_SCHEMA = z.object({
 	pattern: z.string().describe("Regex pattern. Rust regex syntax; literal text works unchanged."),
@@ -17,11 +16,11 @@ export const GREP_SCHEMA = z.object({
 		.optional()
 		.describe("File, directory, or glob constraint. Bare dirs (`src`, `src/`) and globs (`*.ts`) work. Defaults to the workspace."),
 	case: z.boolean().describe("Case-sensitive matching. Default true; pass false to ignore case.").optional(),
-	gitignore: z.boolean().describe("Respect .gitignore. Default true; false falls back to the native tool.").optional(),
+	gitignore: z.boolean().describe("Respect .gitignore. Default true; false is refused (use the built-in grep).").optional(),
 	skip: z.number().int().min(0).describe("Files to skip before the page window (native-compatible paging).").optional().nullable(),
 	exclude: z
 		.union([z.string(), z.array(z.string())])
-		.describe("Glob/dir constraints to exclude, e.g. `test/` or `*.min.js`. `!` prefix optional.")
+		.describe("Glob/dir constraints to exclude, e.g. `test/` or `*.min.js`. `!`-prefixed entries are refused (use the built-in grep).")
 		.optional(),
 	context: z.number().int().min(0).describe("Context lines before and after each match (0-20).").optional(),
 	limit: z.number().int().min(1).describe("Max distinct files in one page (default 20, max 50).").optional(),
@@ -47,6 +46,7 @@ interface GrepCursorPayload {
 	context: number;
 	skip: number;
 	skipPath: string | null;
+	target: string | null;
 	pending: MatchGroup[];
 }
 
@@ -59,20 +59,23 @@ function textResult(text: string): AgentToolResult<unknown> {
 	return { content: [{ type: "text", text }] };
 }
 
-function isSingleFileScope(path: string | undefined, cwd: string): boolean {
+function singleFileTarget(path: string | undefined, cwd: string): string | null {
 	const entry = pathEntries(path)[0];
-	if (entry === undefined || GLOB_META.test(entry) || entry.startsWith("!")) return false;
+	if (entry === undefined || GLOB_META.test(entry) || entry.startsWith("!")) return null;
 	const absolute = isAbsolute(entry) ? entry : resolve(cwd, entry);
 	try {
-		return statSync(absolute).isFile();
+		if (!statSync(absolute).isFile()) return null;
 	} catch {
-		return false;
+		return null;
 	}
+	const rel = relative(cwd, absolute).split(sep).join("/");
+	return rel.length === 0 ? null : rel;
 }
 
-function mergeMatches(groups: MatchGroup[], matches: readonly GrepMatch[], perFile: number): void {
+function mergeMatches(groups: MatchGroup[], matches: readonly GrepMatch[], perFile: number, target: string | null): void {
 	const index = new Map(groups.map(([path], position) => [path, position]));
 	for (const match of matches) {
+		if (target !== null && match.relativePath !== target) continue;
 		const position = index.get(match.relativePath);
 		if (position === undefined) {
 			index.set(match.relativePath, groups.length);
@@ -86,12 +89,12 @@ function mergeMatches(groups: MatchGroup[], matches: readonly GrepMatch[], perFi
 
 export function createGrepTool(runtime: FffRuntime): ToolDefinition {
 	return {
-		name: "grep",
-		label: "Grep",
+		name: "ffgrep",
+		label: "FFF Grep",
 		description:
 			"Search file contents with FFF (git-aware, frecency-ranked). Regex, case-sensitive by default. " +
 			`Returns up to ${DEFAULT_FILE_LIMIT} files per page plus a skip/cursor for more. ` +
-			"Falls back to the native grep for internal URLs, `:N-M` ranges, excluded-files searches, and multi-path calls.",
+			"Only plain workspace paths and patterns are handled; internal URLs, `:N-M` ranges, `;` multi-targets, `!` excludes, and `gitignore: false` are refused with a pointer to the built-in grep.",
 		parameters: GREP_SCHEMA,
 		loadMode: "essential",
 		approval: "read",
@@ -104,38 +107,36 @@ export function createGrepTool(runtime: FffRuntime): ToolDefinition {
 		): Promise<AgentToolResult<unknown>> {
 			const cwd = ctx.cwd || process.cwd();
 			if (params.pattern.trim().length === 0) return textResult("Pattern must not be empty");
-			const fallback = () => invokeNative(ctx, "grep", toNativeGrepParams(params));
-			const reason = grepFallbackReason(params, {
+			const reason = grepUnsupportedReason(params, {
 				cwd,
 				homeDir: runtime.homeDir(),
 				enabled: runtime.config().enabled,
 			});
-			if (reason === "exec-tier-url") {
-				return textResult("Refusing to search an ssh:// target without exec approval; use bash for remote access.");
-			}
-			if (reason !== undefined) return fallback();
+			if (reason !== undefined) return textResult(unsupportedMessage("grep", reason));
 
-			const scope = `grep:${cwd}`;
-			const singleFile = isSingleFileScope(params.path, cwd);
-			const perFile = singleFile ? SINGLE_FILE_MATCHES : MULTI_FILE_PER_FILE_MATCHES;
+			const scope = `ffgrep:${cwd}`;
+			const computedTarget = singleFileTarget(params.path, cwd);
+			const perFile = computedTarget !== null ? SINGLE_FILE_MATCHES : MULTI_FILE_PER_FILE_MATCHES;
 			const limit = clamp(params.limit ?? DEFAULT_FILE_LIMIT, 1, MAX_FILE_LIMIT);
 			const skip = Math.max(0, Math.floor(params.skip ?? 0));
 			const context = clamp(params.context ?? 0, 0, CONTEXT_MAX);
 			const pattern = params.case === false ? `(?i)${params.pattern}` : params.pattern;
-			const query = buildGrepQuery(pathEntries(params.path)[0], pattern, params.exclude, cwd);
+			const query = buildGrepQuery(pathEntries(params.path)[0], pattern, params.exclude, cwd, computedTarget !== null);
 
 			const stored = params.cursor === undefined ? undefined : runtime.cursors.get<GrepCursorPayload>(scope, params.cursor);
 			if (params.cursor !== undefined && stored === undefined) {
 				return textResult(`Unknown cursor "${params.cursor}"; rerun the search without cursor.`);
 			}
+			const target = stored === undefined ? computedTarget : stored.target;
 
 			if (signal?.aborted) throw new Error("Operation aborted");
 			let finder;
 			try {
 				finder = await runtime.host.acquire(cwd);
 			} catch (error) {
-				runtime.log(`fff grep fell back to native: ${error instanceof Error ? error.message : String(error)}`);
-				return fallback();
+				const message = error instanceof Error ? error.message : String(error);
+				runtime.log(`fff grep unavailable: ${message}`);
+				return textResult(indexFailureMessage("grep", message));
 			}
 
 			const offset = stored === undefined ? skip : stored.skip;
@@ -166,8 +167,8 @@ export function createGrepTool(runtime: FffRuntime): ToolDefinition {
 					classifyDefinitions: false,
 				});
 				if (!result.ok) {
-					runtime.log(`fff grep failed, falling back to native: ${result.error}`);
-					return fallback();
+					runtime.log(`fff grep failed: ${result.error}`);
+					return textResult(indexFailureMessage("grep", result.error));
 				}
 				fetched = true;
 				let matches = result.value.items;
@@ -179,13 +180,12 @@ export function createGrepTool(runtime: FffRuntime): ToolDefinition {
 						skipPath = null;
 					}
 				}
-				mergeMatches(groups, matches, effectivePerFile);
+				mergeMatches(groups, matches, effectivePerFile, target);
 				regexFallbackError = result.value.regexFallbackError ?? regexFallbackError;
 				next = result.value.nextCursor;
 				if (next === null) break;
 			}
 
-			if (groups.length === 0 && singleFile && stored === undefined) return fallback();
 			const skipped = Math.min(offset, groups.length);
 			let windowEnd = Math.min(groups.length, skipped + limit);
 			if (
@@ -217,9 +217,11 @@ export function createGrepTool(runtime: FffRuntime): ToolDefinition {
 				notices.push(`Invalid regex (${regexFallbackError}); matched literally instead.`);
 			}
 			if (more) {
-				const total = next === null ? `${offset + groups.length}` : `${offset + groups.length}+`;
-				const nextHint = stored === undefined ? ` Use skip=${offset + window.length} for the next page.` : "";
-				notices.push(`Showing files ${offset + 1}-${offset + window.length} of ${total}.${nextHint}`);
+				if (window.length > 0) {
+					const total = next === null ? `${offset + groups.length}` : `${offset + groups.length}+`;
+					const nextHint = stored === undefined ? ` Use skip=${offset + window.length} for the next page.` : "";
+					notices.push(`Showing files ${offset + 1}-${offset + window.length} of ${total}.${nextHint}`);
+				}
 				const token = runtime.cursors.store(scope, {
 					query: effectiveQuery,
 					cursor: next,
@@ -228,12 +230,22 @@ export function createGrepTool(runtime: FffRuntime): ToolDefinition {
 					context: contextLines,
 					skip: remainingSkip,
 					skipPath: nextSkipPath,
+					target,
 					pending: pending.map(([path, matches]) => [path, [...matches]] as MatchGroup),
 				} satisfies GrepCursorPayload);
 				notices.push(`Continue with cursor="${token}"`);
 			}
 
-			const body = window.length === 0 ? "No matches found" : formatGrepMatches(window.map(([path, matches]) => ({ path, matches })));
+			const body =
+				window.length === 0
+					? more
+						? target === null
+							? "No matches in the index pages fetched so far; more index pages remain"
+							: `No matches for ${target} in the index pages fetched so far; more index pages remain`
+						: target !== null && groups.length === 0 && offset === 0
+							? unindexedMessage("grep", target)
+							: "No matches found"
+					: formatGrepMatches(window.map(([path, matches]) => ({ path, matches })));
 			const text = notices.length === 0 ? body : `${body}\n\n[${notices.join(". ")}]`;
 			return {
 				content: [{ type: "text", text }],
