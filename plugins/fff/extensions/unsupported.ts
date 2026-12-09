@@ -1,4 +1,4 @@
-import { existsSync, statSync } from "node:fs";
+import { existsSync } from "node:fs";
 import { dirname, isAbsolute, resolve, sep } from "node:path";
 import {
 	GLOB_META,
@@ -9,9 +9,11 @@ import {
 	LINE_SELECTOR,
 	looksLikeMultipleGlobs,
 	pathEntries,
+	type GlobParams,
+	type GrepParams,
 } from "./params.ts";
 
-export type FallbackReason =
+export type UnsupportedReason =
 	| "disabled"
 	| "fs-root"
 	| "home-dir"
@@ -30,22 +32,28 @@ export type FallbackReason =
 
 const EXEC_URL = /^ssh:\/\//i;
 
-export interface FallbackContext {
+const REASON_TEXT: Record<UnsupportedReason, string> = {
+	disabled: "a disabled fff plugin",
+	"fs-root": "the filesystem root",
+	"home-dir": "the home directory",
+	"internal-url": "internal URLs",
+	"exec-tier-url": "ssh:// targets",
+	"line-selector": ":N-M and :raw line selectors",
+	"multi-path": "`;`-separated multiple targets",
+	"exclude-entry": "`!` exclude entries",
+	"gitignore-off": "`gitignore: false`",
+	multiline: "multiline patterns",
+	"outside-workspace": "paths outside the workspace",
+	"missing-path": "missing paths",
+	"hidden-path": "dotfile paths",
+	"hidden-not-indexed": "dotfiles in a non-git workspace",
+	"brace-alternation": "`{a,b}` brace alternation",
+};
+
+export interface UnsupportedContext {
 	cwd: string;
 	homeDir: string;
 	enabled: boolean;
-}
-
-export interface GrepFallbackParams {
-	pattern: string;
-	path?: string | readonly string[];
-	gitignore?: boolean;
-}
-
-export interface GlobFallbackParams {
-	pattern?: string;
-	path?: string | readonly string[];
-	gitignore?: boolean;
 }
 
 function isWithinWorkspace(entry: string, cwd: string): boolean {
@@ -75,7 +83,7 @@ export function isGitRepoWorkspace(cwd: string): boolean {
 	}
 }
 
-function commonReason(entries: readonly string[], ctx: FallbackContext): FallbackReason | undefined {
+function commonReason(entries: readonly string[], ctx: UnsupportedContext): UnsupportedReason | undefined {
 	for (const entry of entries) {
 		if (EXEC_URL.test(entry)) return "exec-tier-url";
 	}
@@ -103,7 +111,10 @@ function commonReason(entries: readonly string[], ctx: FallbackContext): Fallbac
 	return undefined;
 }
 
-export function grepFallbackReason(params: GrepFallbackParams, ctx: FallbackContext): FallbackReason | undefined {
+export function grepUnsupportedReason(
+	params: Pick<GrepParams, "pattern" | "path" | "gitignore">,
+	ctx: UnsupportedContext,
+): UnsupportedReason | undefined {
 	const entries = pathEntries(params.path);
 	const effective = entries.length > 0 ? entries : ["."];
 	const reason = commonReason(effective, ctx);
@@ -114,7 +125,10 @@ export function grepFallbackReason(params: GrepFallbackParams, ctx: FallbackCont
 	return undefined;
 }
 
-export function globFallbackReason(params: GlobFallbackParams, ctx: FallbackContext): FallbackReason | undefined {
+export function globUnsupportedReason(
+	params: Pick<GlobParams, "pattern" | "path" | "gitignore">,
+	ctx: UnsupportedContext,
+): UnsupportedReason | undefined {
 	const entries = pathEntries(params.path);
 	const pattern = params.pattern?.trim();
 	if (pattern !== undefined && pattern.length > 0 && EXEC_URL.test(pattern)) return "exec-tier-url";
@@ -134,10 +148,14 @@ export function globFallbackReason(params: GlobFallbackParams, ctx: FallbackCont
 	return undefined;
 }
 
-export function pathExists(entry: string, cwd: string): boolean {
-	try {
-		return statSync(isAbsolute(entry) ? entry : resolve(cwd, entry)) !== undefined;
-	} catch {
-		return false;
+export function unsupportedMessage(tool: "grep" | "glob", reason: UnsupportedReason): string {
+	if (reason === "exec-tier-url") {
+		return "Refusing to search an ssh:// target without exec approval; use bash for remote access.";
 	}
+	return `ff${tool === "grep" ? "grep" : "find"} does not handle ${REASON_TEXT[reason]}; use the built-in ${tool} tool instead.`;
 }
+
+export function indexFailureMessage(tool: "grep" | "glob", error: string): string {
+	return `fff index unavailable: ${error}; use the built-in ${tool} tool instead.`;
+}
+

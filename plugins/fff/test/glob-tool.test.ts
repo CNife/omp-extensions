@@ -3,7 +3,7 @@ import { test } from "node:test";
 import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { SearchOptions } from "@ff-labs/fff-node";
+import type { FileItem, SearchOptions } from "@ff-labs/fff-node";
 import { createGlobTool } from "../extensions/glob-tool.ts";
 import { createGrepTool } from "../extensions/grep-tool.ts";
 import { contextWith, detailsOf, fakeFinder, fileItem, runtimeWith, searchResult, textOf } from "./helpers.ts";
@@ -18,7 +18,7 @@ function workspace(): string {
 	return cwd;
 }
 
-function recordingFinder(items: ReturnType<typeof fileItem>[], totalMatched = items.length) {
+function recordingFinder(items: FileItem[], totalMatched = items.length) {
 	const globCalls: { pattern: string; options: SearchOptions }[] = [];
 	const searchCalls: { query: string; options: SearchOptions }[] = [];
 	const finder = fakeFinder({
@@ -34,22 +34,21 @@ function recordingFinder(items: ReturnType<typeof fileItem>[], totalMatched = it
 	return { finder, globCalls, searchCalls };
 }
 
-test("glob 通配符走 FFF glob 并按目录树输出", async () => {
+test("fffind 通配符走 FFF glob 并按目录树输出", async () => {
 	const cwd = workspace();
 	const { finder, globCalls } = recordingFinder([fileItem("src/a.ts")]);
 	const { runtime } = runtimeWith(finder);
-	const { ctx, nativeCalls } = contextWith(cwd);
+	const { ctx } = contextWith(cwd);
 	const result = await createGlobTool(runtime).execute("t1", { pattern: "*.ts" }, undefined, undefined, ctx);
 	strictEqual(globCalls[0]!.pattern, "*.ts");
 	strictEqual(globCalls[0]!.options.pageSize, 200);
-	strictEqual(nativeCalls.length, 0);
 	const text = textOf(result);
 	ok(text.includes("# src/"));
 	ok(text.includes("a.ts"));
 	strictEqual(detailsOf(result).engine, "fff");
 });
 
-test("glob 目录路径展开为递归通配符", async () => {
+test("fffind 目录路径展开为递归通配符", async () => {
 	const cwd = workspace();
 	const { finder, globCalls } = recordingFinder([fileItem("src/a.ts")]);
 	const { runtime } = runtimeWith(finder);
@@ -58,7 +57,7 @@ test("glob 目录路径展开为递归通配符", async () => {
 	strictEqual(globCalls[0]!.pattern, "src/**/*");
 });
 
-test("glob pattern + path 组合成受限通配符", async () => {
+test("fffind pattern + path 组合成受限通配符", async () => {
 	const cwd = workspace();
 	const { finder, globCalls } = recordingFinder([fileItem("docs/b.md")]);
 	const { runtime } = runtimeWith(finder);
@@ -67,7 +66,7 @@ test("glob pattern + path 组合成受限通配符", async () => {
 	strictEqual(globCalls[0]!.pattern, "docs/*.md");
 });
 
-test("glob 裸片段走 FFF 模糊查找", async () => {
+test("fffind 裸片段走 FFF 模糊查找", async () => {
 	const cwd = workspace();
 	const { finder, searchCalls, globCalls } = recordingFinder([fileItem("src/a.ts")]);
 	const { runtime } = runtimeWith(finder);
@@ -77,7 +76,7 @@ test("glob 裸片段走 FFF 模糊查找", async () => {
 	strictEqual(globCalls.length, 0);
 });
 
-test("glob fuzzy 弱命中仍保留整页结果", async () => {
+test("fffind fuzzy 弱命中仍保留整页结果", async () => {
 	const cwd = workspace();
 	const items = Array.from({ length: 8 }, (_, index) => fileItem(`src/file${index}.ts`));
 	const finder = fakeFinder({ fileSearch: () => ({ ok: true, value: searchResult(items) }) });
@@ -87,7 +86,7 @@ test("glob fuzzy 弱命中仍保留整页结果", async () => {
 	strictEqual(detailsOf(result).fileCount, 8);
 });
 
-test("glob hidden:false 过滤点文件", async () => {
+test("fffind hidden:false 过滤点文件", async () => {
 	const cwd = workspace();
 	const { finder } = recordingFinder([fileItem("src/a.ts"), fileItem("src/.secret.ts")]);
 	const { runtime } = runtimeWith(finder);
@@ -97,7 +96,7 @@ test("glob hidden:false 过滤点文件", async () => {
 	deepStrictEqual(files, ["src/a.ts"]);
 });
 
-test("glob 分页产生 cursor 并记录 total", async () => {
+test("fffind 分页产生 cursor 并记录 total", async () => {
 	const cwd = workspace();
 	const { finder } = recordingFinder([fileItem("src/a.ts"), fileItem("src/b.ts")], 5);
 	const { runtime } = runtimeWith(finder);
@@ -109,22 +108,21 @@ test("glob 分页产生 cursor 并记录 total", async () => {
 	strictEqual(detailsOf(result).truncated, true);
 });
 
-test("glob 非 git 工作区默认请求隐藏文件时回落原生", async () => {
+test("fffind 非 git 工作区默认请求隐藏文件时提示内置 glob", async () => {
 	const cwd = mkdtempSync(join(tmpdir(), "fff-nogit-"));
 	writeFileSync(join(cwd, ".env"), "SECRET=1\n");
 	const { finder, globCalls, searchCalls } = recordingFinder([]);
 	const { runtime } = runtimeWith(finder);
-	const { ctx, nativeCalls } = contextWith(cwd);
+	const { ctx } = contextWith(cwd);
 	const tool = createGlobTool(runtime);
-	await tool.execute("t1", { pattern: "**/*" }, undefined, undefined, ctx);
+	const hidden = await tool.execute("t1", { pattern: "**/*" }, undefined, undefined, ctx);
+	ok(textOf(hidden).includes("built-in glob"), textOf(hidden));
 	strictEqual(globCalls.length, 0);
-	deepStrictEqual(nativeCalls, [{ path: "**/*" }]);
 	await tool.execute("t2", { pattern: "guide" }, undefined, undefined, ctx);
 	strictEqual(searchCalls.length, 1);
-	strictEqual(nativeCalls.length, 1);
 });
 
-test("glob cursor 绑定工具与工作区", async () => {
+test("fffind cursor 绑定工具与工作区", async () => {
 	const first = workspace();
 	const second = workspace();
 	const { finder } = recordingFinder([fileItem("src/a.ts")], 5);
@@ -141,33 +139,35 @@ test("glob cursor 绑定工具与工作区", async () => {
 	ok(textOf(grepResult).includes("Unknown cursor"));
 });
 
-test("glob 多模式/brace 回落原生，参数映射到 path", async () => {
+test("fffind 多模式与 brace 交替提示内置 glob", async () => {
 	const cwd = workspace();
-	const { finder } = recordingFinder([]);
+	const { finder, globCalls } = recordingFinder([]);
 	const { runtime } = runtimeWith(finder);
-	const { ctx, nativeCalls } = contextWith(cwd);
-	await createGlobTool(runtime).execute("t1", { path: "src;docs" }, undefined, undefined, ctx);
-	deepStrictEqual(nativeCalls, [{ path: "src;docs" }]);
-	await createGlobTool(runtime).execute("t2", { pattern: "*.{ts,tsx}" }, undefined, undefined, ctx);
-	deepStrictEqual(nativeCalls[1], { path: "*.{ts,tsx}" });
+	const { ctx } = contextWith(cwd);
+	const multi = await createGlobTool(runtime).execute("t1", { path: "src;docs" }, undefined, undefined, ctx);
+	ok(textOf(multi).includes("built-in glob"), textOf(multi));
+	const brace = await createGlobTool(runtime).execute("t2", { pattern: "*.{ts,tsx}" }, undefined, undefined, ctx);
+	ok(textOf(brace).includes("built-in glob"), textOf(brace));
+	strictEqual(globCalls.length, 0);
 });
 
-test("glob pattern 与 path 在回落时合并", async () => {
+test("fffind gitignore:false 提示内置 glob", async () => {
 	const cwd = workspace();
-	const { finder } = recordingFinder([]);
+	const { finder, globCalls } = recordingFinder([]);
 	const { runtime } = runtimeWith(finder);
-	const { ctx, nativeCalls } = contextWith(cwd);
-	await createGlobTool(runtime).execute(
+	const { ctx } = contextWith(cwd);
+	const result = await createGlobTool(runtime).execute(
 		"t1",
 		{ pattern: "*.md", path: "docs", gitignore: false },
 		undefined,
 		undefined,
 		ctx,
 	);
-	deepStrictEqual(nativeCalls, [{ path: "docs/*.md", gitignore: false }]);
+	ok(textOf(result).includes("built-in glob"), textOf(result));
+	strictEqual(globCalls.length, 0);
 });
 
-test("glob 空结果给出明确文案", async () => {
+test("fffind 空结果给出明确文案", async () => {
 	const cwd = workspace();
 	const { finder } = recordingFinder([]);
 	const { runtime } = runtimeWith(finder);
@@ -176,55 +176,49 @@ test("glob 空结果给出明确文案", async () => {
 	strictEqual(text, "No files found matching pattern");
 });
 
-test("glob 显式文件在 FFF 无结果时回落原生", async () => {
+test("fffind 显式文件在 FFF 无结果时如实报告", async () => {
 	const cwd = workspace();
 	const { finder } = recordingFinder([]);
-	const { runtime } = runtimeWith(finder);
-	const { ctx, nativeCalls } = contextWith(cwd);
-	const result = await createGlobTool(runtime).execute("t1", { path: "src/a.ts" }, undefined, undefined, ctx);
-	strictEqual(textOf(result), "native result");
-	deepStrictEqual(nativeCalls, [{ path: "src/a.ts" }]);
-});
-
-test("glob hidden:false 越过整页隐藏文件继续查找可见结果", async () => {
-	const cwd = workspace();
-	const pages = [[fileItem(".env")], [fileItem("visible.ts")]];
-	const finder = fakeFinder({
-		glob(_pattern: string, options?: SearchOptions) {
-			const index = options?.pageIndex ?? 0;
-			return { ok: true, value: searchResult(pages[index] ?? [], 2) };
-		},
-	});
 	const { runtime } = runtimeWith(finder);
 	const { ctx } = contextWith(cwd);
-	const result = await createGlobTool(runtime).execute("t1", { pattern: "**/*", hidden: false }, undefined, undefined, ctx);
-	deepStrictEqual(detailsOf(result).files, ["visible.ts"]);
-	ok(!textOf(result).includes("cursor="));
+	const result = await createGlobTool(runtime).execute("t1", { path: "src/a.ts" }, undefined, undefined, ctx);
+	strictEqual(textOf(result), "No files found matching pattern");
 });
 
-test("glob 回落的独立目标不与 path 拼接", async () => {
+test("fffind 独立目标在工作区外时提示内置 glob", async () => {
 	const cwd = workspace();
-	const { finder } = recordingFinder([]);
+	const { finder, globCalls } = recordingFinder([]);
 	const { runtime } = runtimeWith(finder);
-	const { ctx, nativeCalls } = contextWith(cwd);
+	const { ctx } = contextWith(cwd);
 	const tool = createGlobTool(runtime);
-	await tool.execute("t1", { path: "src", pattern: "/tmp/elsewhere/*.ts" }, undefined, undefined, ctx);
-	deepStrictEqual(nativeCalls[0], { path: "/tmp/elsewhere/*.ts" });
-	await tool.execute("t2", { path: "src", pattern: "~/shared/*.ts" }, undefined, undefined, ctx);
-	deepStrictEqual(nativeCalls[1], { path: "~/shared/*.ts" });
+	const absolute = await tool.execute("t1", { path: "src", pattern: "/tmp/elsewhere/*.ts" }, undefined, undefined, ctx);
+	ok(textOf(absolute).includes("built-in glob"), textOf(absolute));
+	const tilde = await tool.execute("t2", { path: "src", pattern: "~/shared/*.ts" }, undefined, undefined, ctx);
+	ok(textOf(tilde).includes("built-in glob"), textOf(tilde));
+	strictEqual(globCalls.length, 0);
 });
 
-test("glob 拒绝把 ssh:// 目标回落给原生工具", async () => {
+test("fffind 拒绝把 ssh:// 目标交给任何工具", async () => {
 	const cwd = workspace();
 	const { finder } = recordingFinder([]);
 	const { runtime } = runtimeWith(finder);
-	const { ctx, nativeCalls } = contextWith(cwd);
+	const { ctx } = contextWith(cwd);
 	const result = await createGlobTool(runtime).execute("t1", { path: "ssh://host/etc" }, undefined, undefined, ctx);
 	ok(textOf(result).includes("exec approval"));
-	strictEqual(nativeCalls.length, 0);
 });
 
-test("glob 输出保留 FFF 排序而不是按目录重排", async () => {
+test("fffind 索引不可用时返回错误提示并记录原因", async () => {
+	const cwd = workspace();
+	const { finder } = recordingFinder([]);
+	const { runtime, logs } = runtimeWith(finder, { failWith: new Error("native binary missing") });
+	const { ctx } = contextWith(cwd);
+	const result = await createGlobTool(runtime).execute("t1", { pattern: "*.ts" }, undefined, undefined, ctx);
+	ok(textOf(result).includes("fff index unavailable"), textOf(result));
+	ok(textOf(result).includes("built-in glob"), textOf(result));
+	ok(logs[0]?.includes("native binary missing"));
+});
+
+test("fffind 输出保留 FFF 排序而不是按目录重排", async () => {
 	const cwd = workspace();
 	const { finder } = recordingFinder([fileItem("src/a.ts"), fileItem("docs/b.md"), fileItem("src/c.ts")]);
 	const { runtime } = runtimeWith(finder);

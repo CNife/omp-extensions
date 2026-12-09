@@ -1,5 +1,7 @@
 # fff 插件覆盖 grep 与 glob，不碰 find
 
+> 已被 [ADR 0015](./0015-fff-additive-tools.md) 取代：同名覆盖已撤销，内置 grep / glob 保持原生，fff 只提供 ffgrep / fffind。
+
 此前 `fff-mcp` 通过 `~/.omp/agent/mcp.json` 接入，受 `mcp.evalNamespaces: true` 加默认 `loadMode: discoverable` 影响，工具藏在 `eval` 命名空间里：525 个会话里几乎零调用，模型仍全部回落内置 `grep` / `glob` / `bash rg`。改成本地插件后在进程内直接调用 `@ff-labs/fff-node`，把两个高频工具换成 FFF 索引，工具名保持不变，模型无需重新学习调用方式。
 
 ## 选择

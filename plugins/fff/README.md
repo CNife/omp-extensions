@@ -1,33 +1,38 @@
 # fff
 
-用进程内 [`@ff-labs/fff-node`](https://www.npmjs.com/package/@ff-labs/fff-node) 覆盖 OMP 内置 `grep` 与 `glob`：主索引常驻、frecency / git 排序、分页 cursor。**不覆盖 `find`**（jfind 语义搜索保持原样），也不注册 `@` 补全。
+用进程内 [`@ff-labs/fff-node`](https://www.npmjs.com/package/@ff-labs/fff-node) 额外提供 `ffgrep` 与 `fffind` 两个工具：主索引常驻、frecency / git 排序、分页 cursor。内置 `grep`、`glob`、`find` 完全不动，行为与参数语义保持宿主原生；本插件也不注册 `@` 补全。
+
+早期版本用同名注册覆盖内置 `grep` / `glob`，船长验收后确认这不是期望行为，已改为纯附加工具，理由见 [ADR 0015](../../docs/adr/0015-fff-additive-tools.md)。
 
 ## 工具
 
 | 工具 | loadMode | approval | 说明 |
 | --- | --- | --- | --- |
-| `grep` | `essential` | `read` | 兼容 `pattern`、`path`、`case`、`gitignore`、`skip`；额外 `exclude`、`context`、`limit`、`cursor`。按文件分组，行格式与原生一致（`# dir/`、`## file`、`*line\|text`），文件头带 `[modified in git]` / frecency 标注；分组顺序保持 FFF 排序，同一目录可能被拆成多段标题，根目录文件不进目录分组。`skip` 与 `cursor` 都按文件推进，跨页续读不重复也不漏掉文件。|
-| `glob` | `essential` | `read` | 兼容 `pattern`、`path`、`hidden`、`gitignore`、`limit`；通配符走 FFF glob，裸名字走 FFF 模糊查找，`cursor` 分页。结果按 frecency / git 排序，路径树标题同样按需重复，根目录文件直接列名字。|
+| `ffgrep` | `essential` | `read` | 普通文件内容搜索：`pattern`、`path`、`case`、`gitignore`、`skip`；额外 `exclude`、`context`、`limit`、`cursor`。按文件分组，行格式为 `# dir/`、`## file`、`*line\|text`，文件头带 `[modified in git]` / frecency 标注；分组顺序保持 FFF 排序，同一目录可能被拆成多段标题，根目录文件不进目录分组。`skip` 与 `cursor` 都按文件推进，跨页续读不重复也不漏掉文件。|
+| `fffind` | `essential` | `read` | 普通文件查找：`pattern`、`path`、`hidden`、`gitignore`、`limit`、`cursor`；通配符走 FFF glob，裸名字走 FFF 模糊查找。结果按 frecency / git 排序，路径树标题同样按需重复，根目录文件直接列名字。|
 
-## 回落原生
+两个工具与内置 `grep` / `glob` 并存，模型可以自行选择；插件不再注册 `grep` / `glob` 这两个名字。
 
-FFF 不擅长的输入一律 `ctx.invokeTool("grep"/"glob", ...)` 交给原生实现（同名覆盖工具才有这个入口），参数无损映射：
+## 只处理普通文件输入
 
-| 情形 | 原因 |
+`ffgrep` / `fffind` 只接受工作区内的普通文件路径与模式。凡是宿主内置工具专属的输入，一律不接管，也不转交给任何其他工具，直接返回「请用内置 grep / glob」：
+
+| 输入 | 处理 |
 | --- | --- |
-| `help://`、`skill://`、`http://` 等内部 URL | `internal-url` |
-| `ssh://`（宿主把远程访问归为 exec 审批） | 直接拒绝，不回落 |
-| `file.ts:10-20`、`:raw`、`:conflicts` | `line-selector` |
-| `path` 用 `;` 分隔多条目、`glob` 的 `path` 用空格分隔多个通配符、`!` 排除条目 | `multi-path` / `exclude-entry` |
-| 显式 `gitignore: false` | `gitignore-off` |
-| 跨行模式（`\n`） | `multiline` |
-| 工作区外路径、缺失路径、点目录（`.github`） | `outside-workspace` / `missing-path` / `hidden-path` |
-| `grep` 在非 git 工作区（FFF 索引跳过点文件，原生默认搜索隐藏文件） | `hidden-not-indexed` |
-| `glob` 的普通通配符在非 git 工作区请求隐藏文件（`hidden` 非 `false`） | 索引不收录点文件，在工具内判定回落 |
-| `glob` 的 `{a,b}` 交替 | `brace-alternation` |
-| cwd 是 `/` 或 `$HOME`，或 `OMP_FFF_DISABLE=1` | `fs-root` / `home-dir` / `disabled` |
+| `help://`、`skill://`、`local://`、`http(s)://` 等内部 URL | 提示用内置工具 |
+| `file.ts:10-20`、`:raw`、`:conflicts` 行选择器 | 提示用内置工具 |
+| `path` 用 `;` 分隔多条目、`fffind` 的 `path` 用空格分隔多个通配符 | 提示用内置工具 |
+| `!` 排除条目 | 提示用内置工具 |
+| 显式 `gitignore: false` | 提示用内置工具 |
+| 跨行模式（`\n`） | 提示用内置工具 |
+| 工作区外路径、缺失路径、点目录（`.github`） | 提示用内置工具 |
+| `grep` 在非 git 工作区（FFF 索引跳过点文件） | 提示用内置工具 |
+| `fffind` 的普通通配符在非 git 工作区请求隐藏文件 | 提示用内置工具 |
+| `fffind` 的 `{a,b}` 交替 | 提示用内置工具 |
+| cwd 是 `/` 或 `$HOME`，或 `OMP_FFF_DISABLE=1` | 提示用内置工具 |
+| `ssh://`（宿主归为 exec 审批） | 直接拒绝，不交给任何工具 |
 
-FFF 在 git 仓库内会收录点文件（`.git` 与被 ignore 的除外），所以 `glob` 默认 `hidden: true` 仍由 FFF 返回点文件；非 git 工作区的索引会跳过点文件，此时普通通配符回落原生（裸名字的模糊查找仍由 FFF 处理），`grep` 则一律回落原生。`hidden: false` 在 FFF 结果上再过滤一次，并继续向后取页直到凑满可见结果。显式点名一个文件却零命中时同样回落原生，避免把「未收录」误报成「不匹配」。`pattern` 是 URL、绝对路径或 `~` 路径时作为独立目标，不与 `path` 拼接；`ssh://` 需要 exec 审批，因此直接拒绝而不是回落。索引创建失败、初始扫描超时或 FFF 调用报错时同一工具调用直接回落，并把原因写进日志。
+`fffind` 在 git 仓库内会收录点文件（`.git` 与被 ignore 的除外），所以默认 `hidden: true` 仍由 FFF 返回点文件；非 git 工作区的索引跳过点文件，此时普通通配符直接提示用内置 `glob`（裸名字的模糊查找仍由 FFF 处理），`ffgrep` 则一律提示。`hidden: false` 在 FFF 结果上再过滤一次，并继续向后取页直到凑满可见结果。自有 `exclude` 参数（如 `test/`、`*.min.js`）由 FFF 查询处理，不属于内置工具的 `!` 条目语义。`pattern` 是 URL、绝对路径或 `~` 路径时不再当作独立目标。索引创建失败、扫描超时或 FFF 调用报错时返回错误提示并建议改用内置工具，不再调用原生实现。
 
 ## 配置
 
@@ -45,7 +50,7 @@ FFF 在 git 仓库内会收录点文件（`.git` 与被 ignore 的除外），�
 ## 运维命令
 
 - `/fff-health`：配置、数据库路径、索引文件数 / watcher 状态、git 与库健康、上次错误。
-- `/fff-rescan`：已有索引时触发重扫；尚无索引时清空失败缓存，下一次 `grep`/`glob` 重建。
+- `/fff-rescan`：已有索引时触发重扫；尚无索引时清空失败缓存，下一次 `ffgrep` / `fffind` 重建。
 
 ## 生命周期
 

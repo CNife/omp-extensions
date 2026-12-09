@@ -51,9 +51,9 @@
     },
     {
       "name": "fff",
-      "description": "FFF 原生索引驱动 grep / glob 覆盖：进程内 @ff-labs/fff-node，frecency/git 排序，不覆盖 find",
+      "description": "FFF 原生索引驱动的附加 ffgrep / fffind：不覆盖内置 grep / glob，只处理普通文件，frecency/git 排序",
       "source": "./plugins/fff",
-      "version": "0.1.0"
+      "version": "0.2.0"
     }
   ]
 }

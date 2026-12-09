@@ -38,7 +38,7 @@ function healthText(plugin: FffPlugin): string {
 		`data: ${config.dataDir}`,
 		`frecency: ${config.frecencyDb}`,
 		`history: ${config.historyDb}`,
-		`index: ${host.cwd ?? "(not built yet; run grep or glob)"}`,
+		`index: ${host.cwd ?? "(not built yet; run ffgrep or fffind)"}`,
 	];
 	const progress = host.progress();
 	if (progress !== undefined) {
@@ -87,7 +87,7 @@ export function createPlugin(pi: ExtensionAPI, deps: PluginDeps = {}): FffPlugin
 		},
 	});
 	pi.registerCommand("fff-rescan", {
-		description: "重建 FFF 索引（下一次 grep/glob 重新启动）",
+		description: "重建 FFF 索引（下一次 ffgrep/fffind 重新启动）",
 		async handler(_args: string, ctx: ExtensionCommandContext): Promise<void> {
 			const result = host.rescan();
 			notify(ctx, result.ok ? "fff: rescan started" : `fff: rescan failed: ${result.error ?? "unknown"}`);

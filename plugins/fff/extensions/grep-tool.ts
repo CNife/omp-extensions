@@ -3,12 +3,11 @@ import type { AgentToolResult, ExtensionContext, ToolDefinition } from "@oh-my-p
 import { statSync } from "node:fs";
 import { isAbsolute, resolve } from "node:path";
 import type { GrepCursor, GrepMatch } from "@ff-labs/fff-node";
-import { grepFallbackReason } from "./fallback.ts";
 import { formatGrepMatches } from "./format.ts";
-import { invokeNative, toNativeGrepParams, type GrepParams } from "./native.ts";
-import { GLOB_META, pathEntries } from "./params.ts";
+import { GLOB_META, pathEntries, type GrepParams } from "./params.ts";
 import { buildGrepQuery } from "./query.ts";
 import type { FffRuntime } from "./runtime.ts";
+import { grepUnsupportedReason, indexFailureMessage, unsupportedMessage } from "./unsupported.ts";
 
 export const GREP_SCHEMA = z.object({
 	pattern: z.string().describe("Regex pattern. Rust regex syntax; literal text works unchanged."),
@@ -17,7 +16,7 @@ export const GREP_SCHEMA = z.object({
 		.optional()
 		.describe("File, directory, or glob constraint. Bare dirs (`src`, `src/`) and globs (`*.ts`) work. Defaults to the workspace."),
 	case: z.boolean().describe("Case-sensitive matching. Default true; pass false to ignore case.").optional(),
-	gitignore: z.boolean().describe("Respect .gitignore. Default true; false falls back to the native tool.").optional(),
+	gitignore: z.boolean().describe("Respect .gitignore. Default true; false is refused (use the built-in grep).").optional(),
 	skip: z.number().int().min(0).describe("Files to skip before the page window (native-compatible paging).").optional().nullable(),
 	exclude: z
 		.union([z.string(), z.array(z.string())])
@@ -86,12 +85,12 @@ function mergeMatches(groups: MatchGroup[], matches: readonly GrepMatch[], perFi
 
 export function createGrepTool(runtime: FffRuntime): ToolDefinition {
 	return {
-		name: "grep",
-		label: "Grep",
+		name: "ffgrep",
+		label: "FFF Grep",
 		description:
 			"Search file contents with FFF (git-aware, frecency-ranked). Regex, case-sensitive by default. " +
 			`Returns up to ${DEFAULT_FILE_LIMIT} files per page plus a skip/cursor for more. ` +
-			"Falls back to the native grep for internal URLs, `:N-M` ranges, excluded-files searches, and multi-path calls.",
+			"Only plain workspace paths and patterns are handled; internal URLs, `:N-M` ranges, `;` multi-targets, `!` excludes, and `gitignore: false` are refused with a pointer to the built-in grep.",
 		parameters: GREP_SCHEMA,
 		loadMode: "essential",
 		approval: "read",
@@ -104,18 +103,14 @@ export function createGrepTool(runtime: FffRuntime): ToolDefinition {
 		): Promise<AgentToolResult<unknown>> {
 			const cwd = ctx.cwd || process.cwd();
 			if (params.pattern.trim().length === 0) return textResult("Pattern must not be empty");
-			const fallback = () => invokeNative(ctx, "grep", toNativeGrepParams(params));
-			const reason = grepFallbackReason(params, {
+			const reason = grepUnsupportedReason(params, {
 				cwd,
 				homeDir: runtime.homeDir(),
 				enabled: runtime.config().enabled,
 			});
-			if (reason === "exec-tier-url") {
-				return textResult("Refusing to search an ssh:// target without exec approval; use bash for remote access.");
-			}
-			if (reason !== undefined) return fallback();
+			if (reason !== undefined) return textResult(unsupportedMessage("grep", reason));
 
-			const scope = `grep:${cwd}`;
+			const scope = `ffgrep:${cwd}`;
 			const singleFile = isSingleFileScope(params.path, cwd);
 			const perFile = singleFile ? SINGLE_FILE_MATCHES : MULTI_FILE_PER_FILE_MATCHES;
 			const limit = clamp(params.limit ?? DEFAULT_FILE_LIMIT, 1, MAX_FILE_LIMIT);
@@ -134,8 +129,9 @@ export function createGrepTool(runtime: FffRuntime): ToolDefinition {
 			try {
 				finder = await runtime.host.acquire(cwd);
 			} catch (error) {
-				runtime.log(`fff grep fell back to native: ${error instanceof Error ? error.message : String(error)}`);
-				return fallback();
+				const message = error instanceof Error ? error.message : String(error);
+				runtime.log(`fff grep unavailable: ${message}`);
+				return textResult(indexFailureMessage("grep", message));
 			}
 
 			const offset = stored === undefined ? skip : stored.skip;
@@ -166,8 +162,8 @@ export function createGrepTool(runtime: FffRuntime): ToolDefinition {
 					classifyDefinitions: false,
 				});
 				if (!result.ok) {
-					runtime.log(`fff grep failed, falling back to native: ${result.error}`);
-					return fallback();
+					runtime.log(`fff grep failed: ${result.error}`);
+					return textResult(indexFailureMessage("grep", result.error));
 				}
 				fetched = true;
 				let matches = result.value.items;
@@ -185,7 +181,6 @@ export function createGrepTool(runtime: FffRuntime): ToolDefinition {
 				if (next === null) break;
 			}
 
-			if (groups.length === 0 && singleFile && stored === undefined) return fallback();
 			const skipped = Math.min(offset, groups.length);
 			let windowEnd = Math.min(groups.length, skipped + limit);
 			if (

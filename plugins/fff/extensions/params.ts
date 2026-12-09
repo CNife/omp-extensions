@@ -1,5 +1,26 @@
 import { isAbsolute } from "node:path";
 
+export interface GrepParams {
+	pattern: string;
+	path?: string;
+	case?: boolean;
+	gitignore?: boolean;
+	skip?: number | null;
+	exclude?: string | string[];
+	context?: number;
+	limit?: number;
+	cursor?: string;
+}
+
+export interface GlobParams {
+	pattern?: string;
+	path?: string;
+	hidden?: boolean;
+	gitignore?: boolean;
+	limit?: number;
+	cursor?: string;
+}
+
 export const GLOB_META = /[*?[{]/;
 export const INTERNAL_URL = /^[a-z][a-z0-9+.-]*:\/\//i;
 export const LINE_SELECTOR = /:(?:\d+(?:[-+,]\d*)?(?::(?:raw|conflicts))?|raw|conflicts)$/i;

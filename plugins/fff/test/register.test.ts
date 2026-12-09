@@ -49,22 +49,22 @@ function setup(finder: FileFinderApi = fakeFinder()) {
 	return { rec, finder, plugin };
 }
 
-test("只注册 grep 与 glob，均为 essential + read，绝不碰 find", () => {
+test("只注册 ffgrep 与 fffind，均为 essential + read，绝不覆盖内置 grep/glob/find", () => {
 	const { rec } = setup();
 	deepStrictEqual(
 		rec.tools.map((tool) => tool.name),
-		["grep", "glob"],
+		["ffgrep", "fffind"],
 	);
 	for (const tool of rec.tools) {
 		strictEqual(tool.loadMode, "essential");
 		strictEqual(tool.approval, "read");
 	}
-	ok(!rec.tools.some((tool) => tool.name === "find"));
+	ok(!rec.tools.some((tool) => ["grep", "glob", "find"].includes(tool.name)));
 });
 
-test("grep 注册的参数校验接受只传 pattern", () => {
+test("ffgrep 注册的参数校验接受只传 pattern", () => {
 	const { rec } = setup();
-	const grep = rec.tools.find((tool) => tool.name === "grep")!;
+	const grep = rec.tools.find((tool) => tool.name === "ffgrep")!;
 	const parsed = (grep.parameters as { parse(value: unknown): { pattern: string; path?: string } }).parse({
 		pattern: "beta",
 	});
@@ -113,11 +113,11 @@ test("session_shutdown 释放原生实例并清空 cursor", async () => {
 	const { rec, plugin } = setup();
 	const finder = await plugin.host.acquire("/work");
 	strictEqual(finder.isDestroyed, false);
-	const token = plugin.cursors.store("grep:/work", { demo: true });
-	deepStrictEqual(plugin.cursors.get("grep:/work", token), { demo: true });
+	const token = plugin.cursors.store("ffgrep:/work", { demo: true });
+	deepStrictEqual(plugin.cursors.get("ffgrep:/work", token), { demo: true });
 	await rec.handlers.session_shutdown?.();
 	strictEqual(finder.isDestroyed, true);
-	strictEqual(plugin.cursors.get("grep:/work", token), undefined);
+	strictEqual(plugin.cursors.get("ffgrep:/work", token), undefined);
 	strictEqual(plugin.host.current, null);
 });
 
