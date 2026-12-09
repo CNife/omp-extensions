@@ -121,7 +121,7 @@ export function createGrepTool(runtime: FffRuntime): ToolDefinition {
 			const skip = Math.max(0, Math.floor(params.skip ?? 0));
 			const context = clamp(params.context ?? 0, 0, CONTEXT_MAX);
 			const pattern = params.case === false ? `(?i)${params.pattern}` : params.pattern;
-			const query = buildGrepQuery(pathEntries(params.path)[0], pattern, params.exclude, cwd);
+			const query = buildGrepQuery(pathEntries(params.path)[0], pattern, params.exclude, cwd, computedTarget !== null);
 
 			const stored = params.cursor === undefined ? undefined : runtime.cursors.get<GrepCursorPayload>(scope, params.cursor);
 			if (params.cursor !== undefined && stored === undefined) {
