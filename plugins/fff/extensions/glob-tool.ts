@@ -6,7 +6,7 @@ import type { FileItem, SearchOptions } from "@ff-labs/fff-node";
 import { globFallbackReason, isGitRepoWorkspace } from "./fallback.ts";
 import { fileAnnotation, formatGlobPaths } from "./format.ts";
 import { invokeNative, toNativeGlobParams, type GlobParams } from "./native.ts";
-import { GLOB_META, pathEntries } from "./params.ts";
+import { GLOB_META, isStandaloneTarget, pathEntries } from "./params.ts";
 import type { FffRuntime } from "./runtime.ts";
 
 export const GLOB_SCHEMA = z.object({
@@ -20,6 +20,7 @@ export const GLOB_SCHEMA = z.object({
 
 const DEFAULT_LIMIT = 200;
 const MAX_LIMIT = 200;
+const MAX_FETCH_PAGES = 20;
 
 type GlobRequest = { kind: "glob"; query: string; exact?: true } | { kind: "fuzzy"; query: string };
 
@@ -28,6 +29,9 @@ interface GlobCursorPayload {
 	pageIndex: number;
 	limit: number;
 	hidden: boolean;
+	pending: FileItem[];
+	exhausted: boolean;
+	totalMatched: number | undefined;
 }
 
 function clamp(value: number, min: number, max: number): number {
@@ -47,7 +51,7 @@ function resolveRequest(pattern: string | undefined, path: string | undefined, c
 	const explicit = pattern?.trim();
 	const entry = path === undefined ? undefined : pathEntries(path)[0];
 	if (explicit !== undefined && explicit.length > 0) {
-		if (isAbsolute(explicit)) return { kind: "glob", query: explicit.replace(/\\/g, "/") };
+		if (isStandaloneTarget(explicit)) return { kind: "glob", query: explicit.replace(/\\/g, "/") };
 		const base = entry === undefined ? "" : trimSlash(entry);
 		if (base.length > 0 && base !== ".") return { kind: "glob", query: `${base}/${explicit}` };
 		if (!GLOB_META.test(explicit)) {
@@ -101,6 +105,9 @@ export function createGlobTool(runtime: FffRuntime): ToolDefinition {
 				homeDir: runtime.homeDir(),
 				enabled: runtime.config().enabled,
 			});
+			if (reason === "exec-tier-url") {
+				return textResult("Refusing to search an ssh:// target without exec approval; use bash for remote access.");
+			}
 			if (reason !== undefined) return fallback();
 
 			const scope = `glob:${cwd}`;
@@ -111,7 +118,6 @@ export function createGlobTool(runtime: FffRuntime): ToolDefinition {
 			const limit = stored?.limit ?? clamp(params.limit ?? DEFAULT_LIMIT, 1, MAX_LIMIT);
 			const hideDotfiles = (stored?.hidden ?? params.hidden ?? true) === false;
 			const request = stored?.request ?? resolveRequest(params.pattern, pathEntries(params.path)[0], cwd);
-			const pageIndex = stored?.pageIndex ?? 0;
 			if (!hideDotfiles && request.kind === "glob" && !isGitRepoWorkspace(cwd)) return fallback();
 
 			if (signal?.aborted) throw new Error("Operation aborted");
@@ -123,35 +129,49 @@ export function createGlobTool(runtime: FffRuntime): ToolDefinition {
 				return fallback();
 			}
 
-			const options: SearchOptions = { pageSize: limit, pageIndex };
-			const result = request.kind === "glob" ? finder.glob(request.query, options) : finder.fileSearch(request.query, options);
-			if (!result.ok) {
-				runtime.log(`fff glob failed, falling back to native: ${result.error}`);
-				return fallback();
+			let pageIndex = stored?.pageIndex ?? 0;
+			const items: FileItem[] = stored === undefined ? [] : [...stored.pending];
+			let exhausted = stored?.exhausted ?? false;
+			let totalMatched = stored?.totalMatched;
+			for (let page = 0; page < MAX_FETCH_PAGES && items.length < limit && !exhausted; page++) {
+				const options: SearchOptions = { pageSize: limit, pageIndex };
+				const result = request.kind === "glob" ? finder.glob(request.query, options) : finder.fileSearch(request.query, options);
+				if (!result.ok) {
+					runtime.log(`fff glob failed, falling back to native: ${result.error}`);
+					return fallback();
+				}
+				const raw = result.value.items;
+				totalMatched = result.value.totalMatched;
+				const hasMore = totalMatched > pageIndex * limit + raw.length;
+				pageIndex++;
+				exhausted = raw.length === 0 || !hasMore;
+				items.push(...(hideDotfiles ? raw.filter((item) => !isHiddenPath(item.relativePath)) : raw));
 			}
 
-			let items: FileItem[] = result.value.items;
-			if (stored === undefined && request.kind === "glob" && request.exact === true && items.length === 0) {
+			const window = items.slice(0, limit);
+			const pending = items.slice(window.length);
+			if (stored === undefined && request.kind === "glob" && request.exact === true && window.length === 0) {
 				return fallback();
 			}
-			if (hideDotfiles) items = items.filter((item) => !isHiddenPath(item.relativePath));
+			const more = pending.length > 0 || !exhausted;
 
-			const totalMatched = result.value.totalMatched;
-			const more = totalMatched > pageIndex * limit + items.length;
-			if (items.length === 0) return textResult("No files found matching pattern");
-
-			const annotations = new Map(items.map((item) => [item.relativePath, fileAnnotation(item)]));
-			const paths = items.map((item) => item.relativePath);
-			const body = formatGlobPaths(paths, (path) => annotations.get(path) ?? "");
+			const annotations = new Map(window.map((item) => [item.relativePath, fileAnnotation(item)]));
+			const paths = window.map((item) => item.relativePath);
+			const body =
+				window.length === 0 ? "No files found matching pattern" : formatGlobPaths(paths, (path) => annotations.get(path) ?? "");
 			const notices: string[] = [];
 			if (more) {
 				const token = runtime.cursors.store(scope, {
 					request,
-					pageIndex: pageIndex + 1,
+					pageIndex,
 					limit,
 					hidden: !hideDotfiles,
+					pending,
+					exhausted,
+					totalMatched,
 				} satisfies GlobCursorPayload);
-				notices.push(`More files available (${totalMatched} total). Continue with cursor="${token}"`);
+				const suffix = hideDotfiles || totalMatched === undefined ? "" : ` (${totalMatched} total)`;
+				notices.push(`More files available${suffix}. Continue with cursor="${token}"`);
 			}
 			const text = notices.length === 0 ? body : `${body}\n\n[${notices.join(". ")}]`;
 			return {
@@ -161,7 +181,7 @@ export function createGlobTool(runtime: FffRuntime): ToolDefinition {
 					cwd,
 					fileCount: paths.length,
 					files: paths,
-					totalMatched,
+					totalMatched: hideDotfiles ? undefined : totalMatched,
 					truncated: more,
 				},
 			};

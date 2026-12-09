@@ -60,6 +60,21 @@ test("grep: 普通查询、glob 路径与禁用状态", () => {
 	strictEqual(grepFallbackReason({ pattern: "alpha" }, { ...ctx, cwd, homeDir: cwd }), "home-dir");
 });
 
+test("grep: 非 git 工作区回落原生，避免漏掉点文件", () => {
+	const cwd = mkdtempSync(join(tmpdir(), "fff-nogit-"));
+	const ctx: FallbackContext = { cwd, homeDir: "/home/someone-else", enabled: true };
+	strictEqual(grepFallbackReason({ pattern: "secret" }, ctx), "hidden-not-indexed");
+});
+
+test("exec-tier URL 不在 read 审批下回落原生", () => {
+	const { ctx } = workspace();
+	strictEqual(grepFallbackReason({ pattern: "x", path: "ssh://host/etc" }, ctx), "exec-tier-url");
+	strictEqual(grepFallbackReason({ pattern: "x", path: "src;ssh://host/etc" }, ctx), "exec-tier-url");
+	strictEqual(globFallbackReason({ path: "ssh://host/etc" }, ctx), "exec-tier-url");
+	strictEqual(globFallbackReason({ pattern: "ssh://host/*.ts" }, ctx), "exec-tier-url");
+	strictEqual(globFallbackReason({ path: "src;docs", pattern: "ssh://host/*.ts" }, ctx), "exec-tier-url");
+});
+
 test("glob: 多模式、brace、隐藏模式与普通模式", () => {
 	const { ctx } = workspace();
 	strictEqual(globFallbackReason({ path: "src;docs" }, ctx), "multi-path");

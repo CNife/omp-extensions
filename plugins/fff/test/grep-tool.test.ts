@@ -9,6 +9,7 @@ import { contextWith, detailsOf, fakeFinder, grepMatch, grepResult, runtimeWith,
 
 function workspace(): string {
 	const cwd = mkdtempSync(join(tmpdir(), "fff-grep-"));
+	mkdirSync(join(cwd, ".git"));
 	mkdirSync(join(cwd, "src"));
 	writeFileSync(join(cwd, "src", "a.ts"), "const beta = 1;\n");
 	return cwd;
@@ -98,18 +99,27 @@ test("grep skip 按文件窗口分页，且单页内每文件截断", async () =
 
 test("grep cursor 续页复用查询与分页参数", async () => {
 	const cwd = workspace();
-	const cursor = { __brand: "GrepCursor", _offset: 3 } as unknown as GrepCursor;
-	const { finder, calls } = recordingFinder([grepMatch("src/a.ts", 1, "beta")], cursor);
+	const hashes = { __brand: "GrepCursor", _offset: 3 } as unknown as GrepCursor;
+	const pages = [[grepMatch("src/a.ts", 1, "beta")], [grepMatch("src/b.ts", 1, "beta")]];
+	const calls: { query: string; options: GrepOptions }[] = [];
+	const finder = fakeFinder({
+		grep(query: string, options?: GrepOptions) {
+			calls.push({ query, options: options ?? {} });
+			const index = options?.cursor == null ? 0 : 1;
+			const next = index === 0 ? hashes : null;
+			return { ok: true, value: grepResult(pages[index] ?? [], next) };
+		},
+	});
 	const { runtime } = runtimeWith(finder);
 	const { ctx } = contextWith(cwd);
-	const first = await createGrepTool(runtime).execute("t1", { pattern: "beta" }, undefined, undefined, ctx);
+	const first = await createGrepTool(runtime).execute("t1", { pattern: "beta", limit: 1 }, undefined, undefined, ctx);
 	const firstText = textOf(first);
 	const token = /cursor="([^"]+)"/.exec(firstText)?.[1];
 	ok(token, `cursor token missing in: ${firstText}`);
 	ok(firstText.includes("Showing files 1-1"));
 	await createGrepTool(runtime).execute("t2", { pattern: "beta", cursor: token }, undefined, undefined, ctx);
 	const last = calls.at(-1)!;
-	deepStrictEqual(last.options.cursor, cursor);
+	deepStrictEqual(last.options.cursor, hashes);
 	strictEqual(last.options.pageSize, calls[0]!.options.pageSize);
 	strictEqual(last.query, calls[0]!.query);
 });
@@ -232,4 +242,146 @@ test("grep 显式文件在 FFF 零命中时回落原生", async () => {
 	const result = await createGrepTool(runtime).execute("t1", { pattern: "beta", path: "src/a.ts" }, undefined, undefined, ctx);
 	strictEqual(textOf(result), "native result");
 	deepStrictEqual(nativeCalls, [{ pattern: "beta", path: "src/a.ts" }]);
+});
+
+test("grep 续页不拆分跨页文件的剩余匹配", async () => {
+	const cwd = workspace();
+	const pages = [
+		[grepMatch("src/a.ts", 1, "beta"), grepMatch("src/a.ts", 2, "beta")],
+		[grepMatch("src/a.ts", 3, "beta"), grepMatch("src/b.ts", 1, "beta")],
+	];
+	const finder = fakeFinder({
+		grep(_query: string, options?: GrepOptions) {
+			const index = (options?.cursor as unknown as number | undefined) ?? 0;
+			const next = index + 1 < pages.length ? ((index + 1) as unknown as GrepCursor) : null;
+			return { ok: true, value: grepResult(pages[index] ?? [], next) };
+		},
+	});
+	const { runtime } = runtimeWith(finder);
+	const { ctx } = contextWith(cwd);
+	const tool = createGrepTool(runtime);
+	const first = await tool.execute("t1", { pattern: "beta", limit: 1 }, undefined, undefined, ctx);
+	deepStrictEqual(detailsOf(first).files, ["src/a.ts"]);
+	strictEqual(detailsOf(first).matchCount, 3);
+	const token = /cursor="([^"]+)"/.exec(textOf(first))?.[1];
+	ok(token, textOf(first));
+	const second = await tool.execute("t2", { pattern: "beta", limit: 1, cursor: token }, undefined, undefined, ctx);
+	deepStrictEqual(detailsOf(second).files, ["src/b.ts"]);
+});
+
+test("grep 大 skip 跨多次取页时不会丢失剩余跳过数量", async () => {
+	const cwd = workspace();
+	const files = Array.from({ length: 10050 }, (_, index) => grepMatch(`src/f${String(index).padStart(5, "0")}.ts`, 1, "beta"));
+	const finder = fakeFinder({
+		grep(_query: string, options?: GrepOptions) {
+			const start = (options?.cursor as unknown as number | undefined) ?? 0;
+			const size = options?.pageSize ?? 200;
+			const items = files.slice(start, start + size);
+			const next = start + size < files.length ? ((start + size) as unknown as GrepCursor) : null;
+			return { ok: true, value: grepResult(items, next) };
+		},
+	});
+	const { runtime } = runtimeWith(finder);
+	const { ctx } = contextWith(cwd);
+	const tool = createGrepTool(runtime);
+	const first = await tool.execute("t1", { pattern: "beta", skip: 10000, limit: 20 }, undefined, undefined, ctx);
+	const token = /cursor="([^"]+)"/.exec(textOf(first))?.[1];
+	ok(token, textOf(first));
+	const second = await tool.execute("t2", { pattern: "beta", limit: 20, cursor: token }, undefined, undefined, ctx);
+	strictEqual(detailsOf(second).files?.[0], "src/f10000.ts");
+	strictEqual(detailsOf(second).fileCount, 20);
+});
+
+test("grep 重试同一 cursor 得到相同页面且不污染已签发状态", async () => {
+	const cwd = workspace();
+	const pages = [
+		[grepMatch("src/a.ts", 1, "beta")],
+		[grepMatch("src/b.ts", 1, "beta")],
+		[grepMatch("src/b.ts", 2, "beta")],
+	];
+	const finder = fakeFinder({
+		grep(_query: string, options?: GrepOptions) {
+			const index = (options?.cursor as unknown as number | undefined) ?? 0;
+			const next = index + 1 < pages.length ? ((index + 1) as unknown as GrepCursor) : null;
+			return { ok: true, value: grepResult(pages[index] ?? [], next) };
+		},
+	});
+	const { runtime } = runtimeWith(finder);
+	const { ctx } = contextWith(cwd);
+	const tool = createGrepTool(runtime);
+	const first = await tool.execute("t1", { pattern: "beta", limit: 1 }, undefined, undefined, ctx);
+	const token = /cursor="([^"]+)"/.exec(textOf(first))?.[1];
+	ok(token, textOf(first));
+	const retried = await tool.execute("t2", { pattern: "beta", limit: 1, cursor: token }, undefined, undefined, ctx);
+	const again = await tool.execute("t3", { pattern: "beta", limit: 1, cursor: token }, undefined, undefined, ctx);
+	deepStrictEqual(detailsOf(retried), detailsOf(again));
+	deepStrictEqual(detailsOf(again).files, ["src/b.ts"]);
+	strictEqual(detailsOf(again).matchCount, 2);
+});
+
+test("grep 拒绝把 ssh:// 目标回落给原生工具", async () => {
+	const cwd = workspace();
+	const { finder } = recordingFinder([]);
+	const { runtime } = runtimeWith(finder);
+	const { ctx, nativeCalls } = contextWith(cwd);
+	const result = await createGrepTool(runtime).execute(
+		"t1",
+		{ pattern: "secret", path: "ssh://host/etc/shadow" },
+		undefined,
+		undefined,
+		ctx,
+	);
+	ok(textOf(result).includes("exec approval"));
+	strictEqual(nativeCalls.length, 0);
+});
+
+test("grep cursor 保留原始 context 与单文件 perFile", async () => {
+	const cwd = workspace();
+	const calls: { query: string; options: GrepOptions }[] = [];
+	const finder = fakeFinder({
+		grep(query: string, options?: GrepOptions) {
+			calls.push({ query, options: options ?? {} });
+			const cursor = (options?.cursor as unknown as number | undefined) ?? 0;
+			const next = cursor < 4 ? ((cursor + 1) as unknown as GrepCursor) : null;
+			return { ok: true, value: grepResult([grepMatch("src/a.ts", cursor + 1, "beta")], next) };
+		},
+	});
+	const { runtime } = runtimeWith(finder);
+	const { ctx } = contextWith(cwd);
+	const tool = createGrepTool(runtime);
+	const first = await tool.execute("t1", { pattern: "beta", path: "src/a.ts", context: 2 }, undefined, undefined, ctx);
+	const token = /cursor="([^"]+)"/.exec(textOf(first))?.[1];
+	ok(token, textOf(first));
+	await tool.execute("t2", { pattern: "beta", cursor: token }, undefined, undefined, ctx);
+	const last = calls.at(-1)!;
+	strictEqual(last.options.beforeContext, 2);
+	strictEqual(last.options.afterContext, 2);
+	strictEqual(last.options.maxMatchesPerFile, 50);
+	strictEqual(last.query, calls[0]!.query);
+});
+
+test("grep 到达单文件上限后的续页不重复输出已展示文件", async () => {
+	const cwd = workspace();
+	const pages = [
+		Array.from({ length: 10 }, (_, index) => grepMatch("src/a.ts", index + 1, "beta")),
+		[grepMatch("src/a.ts", 11, "beta"), grepMatch("src/b.ts", 1, "beta")],
+	];
+	const finder = fakeFinder({
+		grep(_query: string, options?: GrepOptions) {
+			const index = (options?.cursor as unknown as number | undefined) ?? 0;
+			const next = index + 1 < pages.length ? ((index + 1) as unknown as GrepCursor) : null;
+			return { ok: true, value: grepResult(pages[index] ?? [], next) };
+		},
+	});
+	const { runtime } = runtimeWith(finder);
+	const { ctx } = contextWith(cwd);
+	const tool = createGrepTool(runtime);
+	const first = await tool.execute("t1", { pattern: "beta", limit: 1 }, undefined, undefined, ctx);
+	deepStrictEqual(detailsOf(first).files, ["src/a.ts"]);
+	strictEqual(detailsOf(first).matchCount, 10);
+	const token = /cursor="([^"]+)"/.exec(textOf(first))?.[1];
+	ok(token, textOf(first));
+	const second = await tool.execute("t2", { pattern: "beta", limit: 1, cursor: token }, undefined, undefined, ctx);
+	deepStrictEqual(detailsOf(second).files, ["src/b.ts"]);
+	strictEqual(detailsOf(second).matchCount, 1);
 });

@@ -1,5 +1,5 @@
 import type { AgentToolResult, ExtensionContext } from "@oh-my-pi/pi-coding-agent";
-import { excludes, pathEntries } from "./params.ts";
+import { excludes, isStandaloneTarget, pathEntries } from "./params.ts";
 
 export interface GrepParams {
 	pattern: string;
@@ -38,9 +38,11 @@ export function toNativeGlobParams(params: GlobParams): Record<string, unknown> 
 	const join = (base: string) => (base === "." || base === "./" ? pattern! : `${base.replace(/\/+$/, "")}/${pattern}`);
 	const scoped =
 		pattern !== undefined && pattern.length > 0
-			? entries.length === 0
+			? isStandaloneTarget(pattern)
 				? pattern
-				: entries.map(join).join(";")
+				: entries.length === 0
+					? pattern
+					: entries.map(join).join(";")
 			: entries.length > 0
 				? entries.join(";")
 				: ".";

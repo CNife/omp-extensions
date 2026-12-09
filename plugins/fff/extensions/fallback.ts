@@ -5,6 +5,7 @@ import {
 	hasBraceAlternation,
 	hasHiddenSegment,
 	INTERNAL_URL,
+	isStandaloneTarget,
 	LINE_SELECTOR,
 	looksLikeMultipleGlobs,
 	pathEntries,
@@ -15,6 +16,7 @@ export type FallbackReason =
 	| "fs-root"
 	| "home-dir"
 	| "internal-url"
+	| "exec-tier-url"
 	| "line-selector"
 	| "multi-path"
 	| "exclude-entry"
@@ -23,7 +25,10 @@ export type FallbackReason =
 	| "outside-workspace"
 	| "missing-path"
 	| "hidden-path"
+	| "hidden-not-indexed"
 	| "brace-alternation";
+
+const EXEC_URL = /^ssh:\/\//i;
 
 export interface FallbackContext {
 	cwd: string;
@@ -74,6 +79,9 @@ function commonReason(entries: readonly string[], ctx: FallbackContext): Fallbac
 	if (!ctx.enabled) return "disabled";
 	if (dirname(ctx.cwd) === ctx.cwd) return "fs-root";
 	if (ctx.cwd === ctx.homeDir) return "home-dir";
+	for (const entry of entries) {
+		if (EXEC_URL.test(entry)) return "exec-tier-url";
+	}
 	if (entries.length > 1) return "multi-path";
 	for (const entry of entries) {
 		if (INTERNAL_URL.test(entry)) return "internal-url";
@@ -100,6 +108,7 @@ export function grepFallbackReason(params: GrepFallbackParams, ctx: FallbackCont
 	const effective = entries.length > 0 ? entries : ["."];
 	const reason = commonReason(effective, ctx);
 	if (reason !== undefined) return reason;
+	if (!isGitRepoWorkspace(ctx.cwd)) return "hidden-not-indexed";
 	if (params.gitignore === false) return "gitignore-off";
 	if (params.pattern.includes("\n") || params.pattern.includes("\\n")) return "multiline";
 	return undefined;
@@ -108,6 +117,7 @@ export function grepFallbackReason(params: GrepFallbackParams, ctx: FallbackCont
 export function globFallbackReason(params: GlobFallbackParams, ctx: FallbackContext): FallbackReason | undefined {
 	const entries = pathEntries(params.path);
 	const pattern = params.pattern?.trim();
+	if (pattern !== undefined && pattern.length > 0 && EXEC_URL.test(pattern)) return "exec-tier-url";
 	const effective = entries.length > 0 ? entries : pattern !== undefined && pattern.length > 0 ? [] : ["."];
 	const reason = commonReason(effective, ctx);
 	if (reason !== undefined) return reason;
@@ -115,6 +125,7 @@ export function globFallbackReason(params: GlobFallbackParams, ctx: FallbackCont
 	if (entries.some(looksLikeMultipleGlobs)) return "multi-path";
 	if (pattern !== undefined && pattern.length > 0) {
 		if (INTERNAL_URL.test(pattern)) return "internal-url";
+		if (isStandaloneTarget(pattern) && (pattern.startsWith("~") || !isWithinWorkspace(pattern, ctx.cwd))) return "outside-workspace";
 		if (pattern.startsWith("!")) return "exclude-entry";
 		if (hasHiddenSegment(pattern)) return "hidden-path";
 		if (hasBraceAlternation(pattern)) return "brace-alternation";

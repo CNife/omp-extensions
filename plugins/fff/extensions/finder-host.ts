@@ -30,6 +30,7 @@ export class FinderHost {
 	#cwd: string | null = null;
 	#pending: Promise<FileFinderApi> | null = null;
 	#error: string | undefined;
+	#generation = 0;
 
 	constructor(options: FinderHostOptions) {
 		this.#config = options.config;
@@ -71,6 +72,7 @@ export class FinderHost {
 
 	async #create(cwd: string): Promise<FileFinderApi> {
 		this.destroy();
+		const generation = this.#generation;
 		this.#error = undefined;
 		this.#cwd = cwd;
 		const sdk = await this.#loadSdk();
@@ -89,9 +91,15 @@ export class FinderHost {
 			throw new FffUnavailableError(created.error);
 		}
 		const scanned = await created.value.waitForScan(this.#config.scanTimeoutMs);
-		if (!scanned.ok) {
+		if (generation !== this.#generation) {
 			destroyQuietly(created.value);
-			const message = `index scan did not finish within ${this.#config.scanTimeoutMs}ms: ${scanned.error}`;
+			throw new FffUnavailableError("index initialization was superseded");
+		}
+		if (!scanned.ok || scanned.value !== true) {
+			destroyQuietly(created.value);
+			const message = scanned.ok
+				? `index scan did not finish within ${this.#config.scanTimeoutMs}ms`
+				: `index scan did not finish within ${this.#config.scanTimeoutMs}ms: ${scanned.error}`;
 			this.#error = message;
 			this.#log?.(message);
 			throw new FffUnavailableError(message);
@@ -123,6 +131,7 @@ export class FinderHost {
 	}
 
 	destroy(): void {
+		this.#generation++;
 		destroyQuietly(this.#finder);
 		this.#finder = null;
 		this.#cwd = null;

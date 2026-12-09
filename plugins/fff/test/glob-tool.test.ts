@@ -185,3 +185,41 @@ test("glob 显式文件在 FFF 无结果时回落原生", async () => {
 	strictEqual(textOf(result), "native result");
 	deepStrictEqual(nativeCalls, [{ path: "src/a.ts" }]);
 });
+
+test("glob hidden:false 越过整页隐藏文件继续查找可见结果", async () => {
+	const cwd = workspace();
+	const pages = [[fileItem(".env")], [fileItem("visible.ts")]];
+	const finder = fakeFinder({
+		glob(_pattern: string, options?: SearchOptions) {
+			const index = options?.pageIndex ?? 0;
+			return { ok: true, value: searchResult(pages[index] ?? [], 2) };
+		},
+	});
+	const { runtime } = runtimeWith(finder);
+	const { ctx } = contextWith(cwd);
+	const result = await createGlobTool(runtime).execute("t1", { pattern: "**/*", hidden: false }, undefined, undefined, ctx);
+	deepStrictEqual(detailsOf(result).files, ["visible.ts"]);
+	ok(!textOf(result).includes("cursor="));
+});
+
+test("glob 回落的独立目标不与 path 拼接", async () => {
+	const cwd = workspace();
+	const { finder } = recordingFinder([]);
+	const { runtime } = runtimeWith(finder);
+	const { ctx, nativeCalls } = contextWith(cwd);
+	const tool = createGlobTool(runtime);
+	await tool.execute("t1", { path: "src", pattern: "/tmp/elsewhere/*.ts" }, undefined, undefined, ctx);
+	deepStrictEqual(nativeCalls[0], { path: "/tmp/elsewhere/*.ts" });
+	await tool.execute("t2", { path: "src", pattern: "~/shared/*.ts" }, undefined, undefined, ctx);
+	deepStrictEqual(nativeCalls[1], { path: "~/shared/*.ts" });
+});
+
+test("glob 拒绝把 ssh:// 目标回落给原生工具", async () => {
+	const cwd = workspace();
+	const { finder } = recordingFinder([]);
+	const { runtime } = runtimeWith(finder);
+	const { ctx, nativeCalls } = contextWith(cwd);
+	const result = await createGlobTool(runtime).execute("t1", { path: "ssh://host/etc" }, undefined, undefined, ctx);
+	ok(textOf(result).includes("exec approval"));
+	strictEqual(nativeCalls.length, 0);
+});

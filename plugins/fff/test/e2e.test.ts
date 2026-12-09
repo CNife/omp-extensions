@@ -80,7 +80,7 @@ test("真实 fff-node：grep 上下文与 skip 分页可用", { skip: !binaryExi
 	ok(text.includes("*2|const betaAgain = 3;"), text);
 	ok(text.includes(" 1|const beta = 2;"), text);
 	const skipped = await grep.execute("e2e-skip", { pattern: "beta", skip: 5 } as never, undefined, undefined, ctx);
-	ok(textOf(skipped).length > 0);
+	strictEqual(textOf(skipped), "No matches found");
 	plugin.host.destroy();
 });
 

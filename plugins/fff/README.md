@@ -16,16 +16,18 @@ FFF 不擅长的输入一律 `ctx.invokeTool("grep"/"glob", ...)` 交给原生�
 | 情形 | 原因 |
 | --- | --- |
 | `help://`、`skill://`、`http://` 等内部 URL | `internal-url` |
+| `ssh://`（宿主把远程访问归为 exec 审批） | 直接拒绝，不回落 |
 | `file.ts:10-20`、`:raw`、`:conflicts` | `line-selector` |
 | `path` 用 `;` 分隔多条目、`!` 排除条目 | `multi-path` / `exclude-entry` |
 | 显式 `gitignore: false` | `gitignore-off` |
 | 跨行模式（`\n`） | `multiline` |
 | 工作区外路径、缺失路径、点目录（`.github`） | `outside-workspace` / `missing-path` / `hidden-path` |
+| `grep` 在非 git 工作区（FFF 索引跳过点文件，原生默认搜索隐藏文件） | `hidden-not-indexed` |
 | `glob` 的普通通配符在非 git 工作区请求隐藏文件（`hidden` 非 `false`） | `hidden-not-indexed` |
 | `glob` 的 `{a,b}` 交替 | `brace-alternation` |
 | cwd 是 `/` 或 `$HOME`，或 `OMP_FFF_DISABLE=1` | `fs-root` / `home-dir` / `disabled` |
 
-FFF 在 git 仓库内会收录点文件（`.git` 与被 ignore 的除外），所以 `glob` 默认 `hidden: true` 仍由 FFF 返回点文件；非 git 工作区的索引会跳过点文件，此时普通通配符回落原生（裸名字的模糊查找仍由 FFF 处理）。`hidden: false` 在 FFF 结果上再过滤一次。显式点名一个文件却零命中时同样回落原生，避免把「未收录」误报成「不匹配」。索引创建失败、初始扫描超时或 FFF 调用报错时同一工具调用直接回落，并把原因写进日志。
+FFF 在 git 仓库内会收录点文件（`.git` 与被 ignore 的除外），所以 `glob` 默认 `hidden: true` 仍由 FFF 返回点文件；非 git 工作区的索引会跳过点文件，此时普通通配符回落原生（裸名字的模糊查找仍由 FFF 处理），`grep` 则一律回落原生。`hidden: false` 在 FFF 结果上再过滤一次，并继续向后取页直到凑满可见结果。显式点名一个文件却零命中时同样回落原生，避免把「未收录」误报成「不匹配」。`pattern` 是 URL、绝对路径或 `~` 路径时作为独立目标，不与 `path` 拼接；`ssh://` 需要 exec 审批，因此直接拒绝而不是回落。索引创建失败、初始扫描超时或 FFF 调用报错时同一工具调用直接回落，并把原因写进日志。
 
 ## 配置
 

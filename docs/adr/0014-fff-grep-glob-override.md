@@ -6,7 +6,7 @@
 
 - **只覆盖 `grep` 与 `glob`**：`find` 是 OMP 的语义搜索（jfind），与 FFF 的路径模糊查找不是同一件事；覆盖它会削掉能力。插件的职责边界是一次改两个工具名，`find` 完全不动。
 - **同名注册 + `loadMode: "essential"` + `approval: "read"`**：同名覆盖才会在 OMP 里替换内置实现，并让 `ctx.invokeTool` 指回被覆盖的原生工具（`sdk.ts` 只对重注册同名的工具接线）。`essential` 保证两个工具留在顶层，不被 `discoverable` 折叠。
-- **能无损回落就回落**：内部 URL（`help://`、`skill://`、`local://`、`http(s)://` 等）、`:10-20`/`:raw` 行选择器、`;` 多条目、`!` 排除条目、`gitignore: false`、跨行 `\n` 模式、工作区外或缺失路径、点目录、brace 交替，以及 cwd 为 `/` 或 `$HOME` 的情况，都把参数映射回原生工具的输入（`exclude` → `!` 条目）后走 `ctx.invokeTool`。索引创建失败或 FFF 调用报错时同样回落；回落的产出就是原生工具的产出，不做二次加工。
+- **能无损回落就回落**：内部 URL（`help://`、`skill://`、`local://`、`http(s)://` 等）、`:10-20`/`:raw` 行选择器、`;` 多条目、`!` 排除条目、`gitignore: false`、跨行 `\n` 模式、工作区外或缺失路径、点目录、brace 交替，以及 cwd 为 `/` 或 `$HOME` 的情况，都把参数映射回原生工具的输入（`exclude` → `!` 条目）后走 `ctx.invokeTool`。`pattern` 是 URL、绝对路径或 `~` 路径时作为独立目标，不与 `path` 拼接。`ssh://` 在宿主属 exec 审批级，固定 `approval: "read"` 下直接拒绝而不是回落。索引创建失败、扫描超时或 FFF 调用报错时同样回落；回落的产出就是原生工具的产出，不做二次加工。
 - **数据库独立**：frecency / 查询历史放在 `~/.omp/agent/fff/{frecency,history}`，可用 `OMP_FFF_DATA_DIR`、`OMP_FFF_FRECENCY_DB`、`OMP_FFF_HISTORY_DB` 与 `<agentDir>/fff/config.json` 覆盖。不复用 `~/.pi/agent/fff/` 或 fff.nvim 的库，避免两个宿主争同一把锁、也避免把 pi 时代的排序带进 OMP。
 - **不做 aux finder**：`grep`/`glob` 的 `path` 落到工作区外时直接回落原生。FFF 的第二个索引要重新扫一棵树（可能覆盖 `$HOME`），收益只是排序，不值得在工具调用里等待。
 - **不做 `@` 补全**：本插件的产出是工具行为，补全属于交互层，与本次目标无关；注册 `addAutocompleteProvider` 只会扩大与宿主 TUI 的耦合面。
@@ -23,6 +23,6 @@
 ## 后果
 
 - 首次 `grep`/`glob` 调用会等待建索引（上限 `scanTimeoutMs`，默认 15s）；扫描完成后实例才对外发布，并发调用不会从半成品索引取结果。扫描超时则销毁实例并回落原生，本 cwd 缓存错误；之后复用 watcher 维护的索引，`/fff-rescan` 可清空重试。
-- FFF 不索引被 ignore 的文件；点文件只在 git 仓库内收录（`.git` 与被 ignore 的除外）。因此 `glob` 默认 `hidden: true` 的普通通配符在 git 仓库里仍返回点文件，非 git 工作区则回落原生（裸名字的模糊查找仍走 FFF）；`hidden: false` 在结果上再过滤。显式点文件模式（`.env*`、`.github/**`）与 `grep` 的点目录路径直接回落原生。这是与原生语义的差异，写进了插件 README 的回落表。
-- `grep` 的 `limit` 表示单页文件数（默认 20、上限 50），`skip` 保持原生「跳过文件」语义；FFF 自有 cursor 只用于跨页延续，二者不混用。取页时已取回但未展示的文件组随 cursor 保存，续页从这些文件继续，不会因 FFF 页边界跳号；同一文件的匹配跨 FFF 页时并回同一个文件组。cursor 同时绑定工具与 cwd，跨工作区或跨工具使用按未知 cursor 拒绝。
+- FFF 不索引被 ignore 的文件；点文件只在 git 仓库内收录（`.git` 与被 ignore 的除外）。因此 `glob` 默认 `hidden: true` 的普通通配符在 git 仓库里仍返回点文件，非 git 工作区则回落原生（裸名字的模糊查找仍走 FFF）；`hidden: false` 在结果上再过滤并继续向后取页，直到凑满可见结果。`grep` 在非 git 工作区一律回落原生，与原生默认搜索隐藏文件的语义对齐。显式点文件模式（`.env*`、`.github/**`）与 `grep` 的点目录路径直接回落原生。这是与原生语义的差异，写进了插件 README 的回落表。
+- `grep` 的 `limit` 表示单页文件数（默认 20、上限 50），`skip` 保持原生「跳过文件」语义；FFF 自有 cursor 只用于跨页延续，二者不混用。取页时已取回但未展示的文件组、尚未消费的 `skip`，以及原始的 `context` / `perFile` 都随 cursor 保存，续页从这些状态继续，不会因 FFF 页边界跳号或改变搜索参数；末尾文件的匹配未取全时不会提前输出，避免同一文件拆成两组。cursor 同时绑定工具与 cwd，跨工作区或跨工具使用按未知 cursor 拒绝。
 - 根 `package.json` 的 `@oh-my-pi/pi-*` devDeps 跟 PATH 上的 omp 19.4.9 对齐，并新增 `@ff-labs/fff-node` 供 `tsc` 与冒烟解析；插件只 `import type` 宿主包，运行期依赖由 OMP 提供。

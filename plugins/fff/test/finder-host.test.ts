@@ -73,15 +73,32 @@ test("acquire 在初始扫描完成后才发布实例", async () => {
 });
 
 test("初始扫描超时时销毁实例、拒绝并缓存原因", async () => {
-	const finder = fakeFinder({ waitForScan: async () => ({ ok: false, error: "timed out" }) });
+	const finder = fakeFinder({ waitForScan: async () => ({ ok: true, value: false }) });
 	const { sdk, calls } = sdkWith(() => finder);
 	const host = new FinderHost({ config: testConfig(), loadSdk: async () => sdk });
 	await rejects(() => host.acquire("/work"), /index scan did not finish/);
 	strictEqual(host.current, null);
 	strictEqual(finder.isDestroyed, true);
-	ok(host.lastError?.includes("timed out"));
+	ok(host.lastError?.includes("did not finish"));
 	await rejects(() => host.acquire("/work"), /did not finish/);
 	strictEqual(calls.length, 1);
+});
+
+test("初始扫描期间 destroy 令在途实例失效并释放", async () => {
+	let release!: (value: { ok: true; value: boolean }) => void;
+	const gate = new Promise<{ ok: true; value: boolean }>((resolve) => {
+		release = resolve;
+	});
+	const finder = fakeFinder({ waitForScan: () => gate });
+	const { sdk } = sdkWith(() => finder);
+	const host = new FinderHost({ config: testConfig(), loadSdk: async () => sdk });
+	const pending = host.acquire("/work");
+	await new Promise((resolve) => setTimeout(resolve, 10));
+	host.destroy();
+	release({ ok: true, value: true });
+	await rejects(() => pending, /superseded/);
+	strictEqual(finder.isDestroyed, true);
+	strictEqual(host.current, null);
 });
 
 test("创建失败缓存错误，不再重复尝试", async () => {
