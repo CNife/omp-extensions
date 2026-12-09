@@ -18,7 +18,7 @@ export function normalizePathConstraint(value: string, cwd: string, isFile = fal
 	}
 	if (trimmed.startsWith("/") || trimmed.endsWith("/")) return trimmed;
 	if (/[*?[{]/.test(trimmed)) return trimmed;
-	if (isFile) return trimmed;
+	if (isFile) return `**/${trimmed}`;
 	const lastSegment = trimmed.split("/").pop() ?? "";
 	if (/\.[a-zA-Z][a-zA-Z0-9]{0,9}$/.test(lastSegment)) return trimmed;
 	return `${trimmed}/`;

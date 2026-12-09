@@ -262,19 +262,6 @@ test("ffgrep 显式文件只保留该文件的结果，未收录时提示内置 
 	ok(fallbackText.includes("src/a.ts"), fallbackText);
 });
 
-test("ffgrep 无扩展名显式文件保留文件约束", async () => {
-	const cwd = workspace();
-	writeFileSync(join(cwd, "Makefile"), "beta\n");
-	const { finder, calls } = recordingFinder([grepMatch("Makefile", 1, "beta")]);
-	const { runtime } = runtimeWith(finder);
-	const { ctx } = contextWith(cwd);
-	const result = await createGrepTool(runtime).execute("t1", { pattern: "beta", path: "Makefile" }, undefined, undefined, ctx);
-	strictEqual(calls[0]!.query, "Makefile beta");
-	const text = textOf(result);
-	ok(text.includes("Makefile"), text);
-	ok(!text.includes("built-in grep"), text);
-});
-
 test("ffgrep 续页不拆分跨页文件的剩余匹配", async () => {
 	const cwd = workspace();
 	const pages = [

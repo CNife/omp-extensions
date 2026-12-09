@@ -112,6 +112,22 @@ test("真实 fff-node：cwd 为 $HOME 时提示内置工具，不建索引", { s
 	strictEqual(plugin.host.current, null);
 });
 
+test("真实 fff-node：无扩展名显式文件只返回该文件命中", { skip: !binaryExists() }, async () => {
+	const root = fixtureRepo();
+	writeFileSync(join(root, "Makefile"), "beta target\n");
+	writeFileSync(join(root, "src", "other.ts"), "const beta = 9;\n");
+	const { plugin, tools } = setup(root);
+	const { ctx } = contextWith(root);
+	const grep = tools.get("ffgrep")!;
+	const text = textOf(await grep.execute("e2e-noext", { pattern: "beta", path: "Makefile" } as never, undefined, undefined, ctx));
+	ok(text.includes("Makefile"), text);
+	ok(text.includes("beta target"), text);
+	ok(!text.includes("other.ts"), text);
+	ok(!text.includes("beta.ts"), text);
+	ok(!text.includes("built-in grep"), text);
+	plugin.host.destroy();
+});
+
 test("真实 fff-node：显式指定被 ignore 的文件时提示内置工具", { skip: !binaryExists() }, async () => {
 	const root = fixtureRepo();
 	writeFileSync(join(root, ".gitignore"), "generated.txt\n");
@@ -127,8 +143,9 @@ test("真实 fff-node：显式指定被 ignore 的文件时提示内置工具", 
 	const scoped = textOf(
 		await grep.execute("e2e-single-file", { pattern: "beta", path: "src/deep/beta.ts" } as never, undefined, undefined, ctx),
 	);
-	ok(scoped.includes("beta.ts"), scoped);
+	ok(scoped.includes("const beta = 2;"), scoped);
 	ok(!scoped.includes("guide.md"), scoped);
+	ok(!scoped.includes("built-in grep"), scoped);
 	const glob = tools.get("fffind")!;
 	const globText = textOf(await glob.execute("e2e-unindexed-glob", { path: "generated.txt" } as never, undefined, undefined, ctx));
 	ok(globText.includes("built-in glob"), globText);
