@@ -22,8 +22,7 @@
 
 ## 后果
 
-- 首次 `grep`/`glob` 调用会等待建索引（上限 `scanTimeoutMs`，默认 15s）；之后复用 watcher 维护的索引。索引失败会在本 cwd 缓存错误并持续回落原生，`/fff-rescan` 可清空重试。
-- 显式点名一个文件却零命中时会多走一次原生调用：FFF 索引不含被 ignore 的文件，不回落就会把「未收录」报成「不匹配」。
-- FFF 不索引点文件与被 ignore 的文件：`glob` 的 `hidden: true`（默认）只能返回非点文件，点文件模式（`.env*`、`.github/**`）走原生；`hidden: false` 在结果上再过滤。`grep` 同理，点目录路径直接回落。这是与原生语义的已知差异，写进了插件 README 的回落表。
-- `grep` 的 `limit` 表示单页文件数（默认 20、上限 50），`skip` 保持原生「跳过文件」语义；FFF 自有 cursor 只用于跨页延续，二者不混用。
+- 首次 `grep`/`glob` 调用会等待建索引（上限 `scanTimeoutMs`，默认 15s）；扫描完成后实例才对外发布，并发调用不会从半成品索引取结果。扫描超时则销毁实例并回落原生，本 cwd 缓存错误；之后复用 watcher 维护的索引，`/fff-rescan` 可清空重试。
+- FFF 不索引被 ignore 的文件；点文件只在 git 仓库内收录（`.git` 与被 ignore 的除外）。因此 `glob` 默认 `hidden: true` 的普通通配符在 git 仓库里仍返回点文件，非 git 工作区则回落原生（裸名字的模糊查找仍走 FFF）；`hidden: false` 在结果上再过滤。显式点文件模式（`.env*`、`.github/**`）与 `grep` 的点目录路径直接回落原生。这是与原生语义的差异，写进了插件 README 的回落表。
+- `grep` 的 `limit` 表示单页文件数（默认 20、上限 50），`skip` 保持原生「跳过文件」语义；FFF 自有 cursor 只用于跨页延续，二者不混用。取页时已取回但未展示的文件组随 cursor 保存，续页从这些文件继续，不会因 FFF 页边界跳号；同一文件的匹配跨 FFF 页时并回同一个文件组。cursor 同时绑定工具与 cwd，跨工作区或跨工具使用按未知 cursor 拒绝。
 - 根 `package.json` 的 `@oh-my-pi/pi-*` devDeps 跟 PATH 上的 omp 19.4.9 对齐，并新增 `@ff-labs/fff-node` 供 `tsc` 与冒烟解析；插件只 `import type` 宿主包，运行期依赖由 OMP 提供。

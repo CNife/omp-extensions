@@ -72,6 +72,7 @@ export class FinderHost {
 	async #create(cwd: string): Promise<FileFinderApi> {
 		this.destroy();
 		this.#error = undefined;
+		this.#cwd = cwd;
 		const sdk = await this.#loadSdk();
 		const init: InitOptions = {
 			basePath: cwd,
@@ -83,16 +84,19 @@ export class FinderHost {
 			enableHomeDirScanning: false,
 		};
 		const created: Result<FileFinderApi> = sdk.FileFinder.create(init);
-		this.#cwd = cwd;
 		if (!created.ok) {
 			this.#error = created.error;
 			throw new FffUnavailableError(created.error);
 		}
-		this.#finder = created.value;
 		const scanned = await created.value.waitForScan(this.#config.scanTimeoutMs);
 		if (!scanned.ok) {
-			this.#log?.(`initial scan unfinished after ${this.#config.scanTimeoutMs}ms: ${scanned.error}`);
+			destroyQuietly(created.value);
+			const message = `index scan did not finish within ${this.#config.scanTimeoutMs}ms: ${scanned.error}`;
+			this.#error = message;
+			this.#log?.(message);
+			throw new FffUnavailableError(message);
 		}
+		this.#finder = created.value;
 		return created.value;
 	}
 

@@ -7,6 +7,7 @@ import { globFallbackReason, grepFallbackReason, type FallbackContext } from "..
 
 function workspace(): { cwd: string; ctx: FallbackContext } {
 	const cwd = mkdtempSync(join(tmpdir(), "fff-fallback-"));
+	mkdirSync(join(cwd, ".git"));
 	mkdirSync(join(cwd, "src"));
 	writeFileSync(join(cwd, "src", "a.ts"), "export const alpha = 1;\n");
 	writeFileSync(join(cwd, "README.md"), "# demo\n");

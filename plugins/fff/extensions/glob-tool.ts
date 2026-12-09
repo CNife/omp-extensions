@@ -3,7 +3,7 @@ import type { AgentToolResult, ExtensionContext, ToolDefinition } from "@oh-my-p
 import { statSync } from "node:fs";
 import { isAbsolute, resolve } from "node:path";
 import type { FileItem, SearchOptions } from "@ff-labs/fff-node";
-import { globFallbackReason } from "./fallback.ts";
+import { globFallbackReason, isGitRepoWorkspace } from "./fallback.ts";
 import { fileAnnotation, formatGlobPaths } from "./format.ts";
 import { invokeNative, toNativeGlobParams, type GlobParams } from "./native.ts";
 import { GLOB_META, pathEntries } from "./params.ts";
@@ -20,7 +20,6 @@ export const GLOB_SCHEMA = z.object({
 
 const DEFAULT_LIMIT = 200;
 const MAX_LIMIT = 200;
-const WEAK_RESULT_SAMPLE = 5;
 
 type GlobRequest = { kind: "glob"; query: string; exact?: true } | { kind: "fuzzy"; query: string };
 
@@ -104,7 +103,8 @@ export function createGlobTool(runtime: FffRuntime): ToolDefinition {
 			});
 			if (reason !== undefined) return fallback();
 
-			const stored = params.cursor === undefined ? undefined : runtime.cursors.get<GlobCursorPayload>(params.cursor);
+			const scope = `glob:${cwd}`;
+			const stored = params.cursor === undefined ? undefined : runtime.cursors.get<GlobCursorPayload>(scope, params.cursor);
 			if (params.cursor !== undefined && stored === undefined) {
 				return textResult(`Unknown cursor "${params.cursor}"; rerun the search without cursor.`);
 			}
@@ -112,6 +112,7 @@ export function createGlobTool(runtime: FffRuntime): ToolDefinition {
 			const hideDotfiles = (stored?.hidden ?? params.hidden ?? true) === false;
 			const request = stored?.request ?? resolveRequest(params.pattern, pathEntries(params.path)[0], cwd);
 			const pageIndex = stored?.pageIndex ?? 0;
+			if (!hideDotfiles && request.kind === "glob" && !isGitRepoWorkspace(cwd)) return fallback();
 
 			if (signal?.aborted) throw new Error("Operation aborted");
 			let finder;
@@ -134,10 +135,6 @@ export function createGlobTool(runtime: FffRuntime): ToolDefinition {
 				return fallback();
 			}
 			if (hideDotfiles) items = items.filter((item) => !isHiddenPath(item.relativePath));
-			if (request.kind === "fuzzy") {
-				const topScore = result.value.scores[0]?.total ?? 0;
-				if (topScore < request.query.length * 6) items = items.slice(0, WEAK_RESULT_SAMPLE);
-			}
 
 			const totalMatched = result.value.totalMatched;
 			const more = totalMatched > pageIndex * limit + items.length;
@@ -148,7 +145,7 @@ export function createGlobTool(runtime: FffRuntime): ToolDefinition {
 			const body = formatGlobPaths(paths, (path) => annotations.get(path) ?? "");
 			const notices: string[] = [];
 			if (more) {
-				const token = runtime.cursors.store({
+				const token = runtime.cursors.store(scope, {
 					request,
 					pageIndex: pageIndex + 1,
 					limit,

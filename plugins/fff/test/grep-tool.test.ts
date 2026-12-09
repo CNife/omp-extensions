@@ -109,10 +109,49 @@ test("grep cursor 续页复用查询与分页参数", async () => {
 	ok(firstText.includes("Showing files 1-1"));
 	await createGrepTool(runtime).execute("t2", { pattern: "beta", cursor: token }, undefined, undefined, ctx);
 	const last = calls.at(-1)!;
-	strictEqual(calls.length, 5);
 	deepStrictEqual(last.options.cursor, cursor);
 	strictEqual(last.options.pageSize, calls[0]!.options.pageSize);
 	strictEqual(last.query, calls[0]!.query);
+});
+
+test("grep 分页保留已取回但未展示的文件，不跳号", async () => {
+	const cwd = workspace();
+	const files = Array.from({ length: 201 }, (_, index) => grepMatch(`src/f${String(index).padStart(3, "0")}.ts`, 1, "beta"));
+	const finder = fakeFinder({
+		grep(_query: string, options?: GrepOptions) {
+			const start = (options?.cursor as unknown as number | undefined) ?? 0;
+			const size = options?.pageSize ?? 200;
+			const items = files.slice(start, start + size);
+			const next = start + size < files.length ? ((start + size) as unknown as GrepCursor) : null;
+			return { ok: true, value: grepResult(items, next) };
+		},
+	});
+	const { runtime } = runtimeWith(finder);
+	const { ctx } = contextWith(cwd);
+	const seen: string[] = [];
+	let cursor: string | undefined;
+	for (let page = 0; page < 20; page++) {
+		const result = await createGrepTool(runtime).execute("t", { pattern: "beta", limit: 20, cursor }, undefined, undefined, ctx);
+		const details = detailsOf(result);
+		seen.push(...(details.files ?? []));
+		cursor = /cursor="([^"]+)"/.exec(textOf(result))?.[1];
+		if (cursor === undefined) break;
+	}
+	deepStrictEqual(seen, files.map((file) => file.relativePath));
+});
+
+test("grep cursor 绑定工作区", async () => {
+	const cursor = { __brand: "GrepCursor", _offset: 3 } as unknown as GrepCursor;
+	const { finder } = recordingFinder([grepMatch("src/a.ts", 1, "beta")], cursor);
+	const { runtime } = runtimeWith(finder);
+	const first = contextWith(workspace()).ctx;
+	const token = /cursor="([^"]+)"/.exec(
+		textOf(await createGrepTool(runtime).execute("t1", { pattern: "beta" }, undefined, undefined, first)),
+	)?.[1];
+	ok(token);
+	const other = contextWith(workspace()).ctx;
+	const continued = await createGrepTool(runtime).execute("t2", { pattern: "beta", cursor: token }, undefined, undefined, other);
+	ok(textOf(continued).includes("Unknown cursor"));
 });
 
 test("grep 对未知 cursor 报错而不是静默重查", async () => {

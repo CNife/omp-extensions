@@ -5,10 +5,12 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { SearchOptions } from "@ff-labs/fff-node";
 import { createGlobTool } from "../extensions/glob-tool.ts";
+import { createGrepTool } from "../extensions/grep-tool.ts";
 import { contextWith, detailsOf, fakeFinder, fileItem, runtimeWith, searchResult, textOf } from "./helpers.ts";
 
 function workspace(): string {
 	const cwd = mkdtempSync(join(tmpdir(), "fff-glob-"));
+	mkdirSync(join(cwd, ".git"));
 	mkdirSync(join(cwd, "src"));
 	mkdirSync(join(cwd, "docs"));
 	writeFileSync(join(cwd, "src", "a.ts"), "export const a = 1;\n");
@@ -75,14 +77,14 @@ test("glob 裸片段走 FFF 模糊查找", async () => {
 	strictEqual(globCalls.length, 0);
 });
 
-test("glob fuzzy 弱命中时只保留少量样本", async () => {
+test("glob fuzzy 弱命中仍保留整页结果", async () => {
 	const cwd = workspace();
 	const items = Array.from({ length: 8 }, (_, index) => fileItem(`src/file${index}.ts`));
 	const finder = fakeFinder({ fileSearch: () => ({ ok: true, value: searchResult(items) }) });
 	const { runtime } = runtimeWith(finder);
 	const { ctx } = contextWith(cwd);
 	const result = await createGlobTool(runtime).execute("t1", { pattern: "xyz" }, undefined, undefined, ctx);
-	strictEqual(detailsOf(result).fileCount, 5);
+	strictEqual(detailsOf(result).fileCount, 8);
 });
 
 test("glob hidden:false 过滤点文件", async () => {
@@ -105,6 +107,38 @@ test("glob 分页产生 cursor 并记录 total", async () => {
 	ok(text.includes("More files available (5 total)"));
 	ok(/cursor="([^"]+)"/.test(text));
 	strictEqual(detailsOf(result).truncated, true);
+});
+
+test("glob 非 git 工作区默认请求隐藏文件时回落原生", async () => {
+	const cwd = mkdtempSync(join(tmpdir(), "fff-nogit-"));
+	writeFileSync(join(cwd, ".env"), "SECRET=1\n");
+	const { finder, globCalls, searchCalls } = recordingFinder([]);
+	const { runtime } = runtimeWith(finder);
+	const { ctx, nativeCalls } = contextWith(cwd);
+	const tool = createGlobTool(runtime);
+	await tool.execute("t1", { pattern: "**/*" }, undefined, undefined, ctx);
+	strictEqual(globCalls.length, 0);
+	deepStrictEqual(nativeCalls, [{ path: "**/*" }]);
+	await tool.execute("t2", { pattern: "guide" }, undefined, undefined, ctx);
+	strictEqual(searchCalls.length, 1);
+	strictEqual(nativeCalls.length, 1);
+});
+
+test("glob cursor 绑定工具与工作区", async () => {
+	const first = workspace();
+	const second = workspace();
+	const { finder } = recordingFinder([fileItem("src/a.ts")], 5);
+	const { runtime } = runtimeWith(finder);
+	const firstCtx = contextWith(first).ctx;
+	const result = await createGlobTool(runtime).execute("t1", { pattern: "*.ts", limit: 1 }, undefined, undefined, firstCtx);
+	const token = /cursor="([^"]+)"/.exec(textOf(result))?.[1];
+	ok(token);
+	const { ctx: otherCtx } = contextWith(second);
+	const continued = await createGlobTool(runtime).execute("t2", { pattern: "*.ts", cursor: token }, undefined, undefined, otherCtx);
+	ok(textOf(continued).includes("Unknown cursor"));
+	const { ctx: grepCtx } = contextWith(first);
+	const grepResult = await createGrepTool(runtime).execute("t3", { pattern: "beta", cursor: token }, undefined, undefined, grepCtx);
+	ok(textOf(grepResult).includes("Unknown cursor"));
 });
 
 test("glob 多模式/brace 回落原生，参数映射到 path", async () => {

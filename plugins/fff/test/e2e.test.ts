@@ -1,5 +1,6 @@
 import { ok, strictEqual } from "node:assert";
 import { test } from "node:test";
+import { spawnSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -15,6 +16,9 @@ function fixtureRepo(): string {
 	writeFileSync(join(root, "src", "alpha.ts"), "export function alpha() {\n\treturn 1;\n}\n");
 	writeFileSync(join(root, "src", "deep", "beta.ts"), "const beta = 2;\nconst betaAgain = 3;\n");
 	writeFileSync(join(root, "docs", "guide.md"), "# guide\nbeta example\n");
+	writeFileSync(join(root, ".env"), "SECRET=1\n");
+	const git = spawnSync("git", ["init", "-q", root]);
+	if (git.status !== 0) throw new Error(`git init failed: ${git.stderr.toString()}`);
 	return root;
 }
 
@@ -61,6 +65,8 @@ test("真实 fff-node：glob 通配符与模糊查找都返回路径", { skip: !
 	ok(wildcardText.includes("beta.ts"), wildcardText);
 	const fuzzy = await glob.execute("e2e-glob-fuzzy", { pattern: "guide" } as never, undefined, undefined, ctx);
 	ok(textOf(fuzzy).includes("guide.md"), textOf(fuzzy));
+	const hidden = await glob.execute("e2e-glob-hidden", { pattern: "**/*" } as never, undefined, undefined, ctx);
+	ok(textOf(hidden).includes(".env"), textOf(hidden));
 	plugin.host.destroy();
 });
 

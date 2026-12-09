@@ -1,4 +1,4 @@
-import { deepStrictEqual, rejects, strictEqual } from "node:assert";
+import { deepStrictEqual, ok, rejects, strictEqual } from "node:assert";
 import { test } from "node:test";
 import { FinderHost, FffUnavailableError } from "../extensions/finder-host.ts";
 import type { SdkModule } from "../extensions/sdk.ts";
@@ -46,6 +46,42 @@ test("cwd 变化时销毁旧实例并重建，使用隔离的数据库路径", a
 	strictEqual(options.frecencyDbPath, "/tmp/fff-test/frecency");
 	strictEqual(options.historyDbPath, "/tmp/fff-test/history");
 	host.destroy();
+});
+
+test("acquire 在初始扫描完成后才发布实例", async () => {
+	let release!: (value: { ok: true; value: boolean }) => void;
+	const gate = new Promise<{ ok: true; value: boolean }>((resolve) => {
+		release = resolve;
+	});
+	const finder = fakeFinder({ waitForScan: () => gate });
+	const { sdk, calls } = sdkWith(() => finder);
+	const host = new FinderHost({ config: testConfig(), loadSdk: async () => sdk });
+	let firstSettled = false;
+	const first = host.acquire("/work").then((value) => {
+		firstSettled = true;
+		return value;
+	});
+	const second = host.acquire("/work");
+	await new Promise((resolve) => setTimeout(resolve, 10));
+	strictEqual(firstSettled, false);
+	strictEqual(host.current, null);
+	release({ ok: true, value: true });
+	strictEqual(await first, finder);
+	strictEqual(await second, finder);
+	strictEqual(calls.length, 1);
+	host.destroy();
+});
+
+test("初始扫描超时时销毁实例、拒绝并缓存原因", async () => {
+	const finder = fakeFinder({ waitForScan: async () => ({ ok: false, error: "timed out" }) });
+	const { sdk, calls } = sdkWith(() => finder);
+	const host = new FinderHost({ config: testConfig(), loadSdk: async () => sdk });
+	await rejects(() => host.acquire("/work"), /index scan did not finish/);
+	strictEqual(host.current, null);
+	strictEqual(finder.isDestroyed, true);
+	ok(host.lastError?.includes("timed out"));
+	await rejects(() => host.acquire("/work"), /did not finish/);
+	strictEqual(calls.length, 1);
 });
 
 test("创建失败缓存错误，不再重复尝试", async () => {

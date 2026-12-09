@@ -14,7 +14,8 @@ export const GREP_SCHEMA = z.object({
 	pattern: z.string().describe("Regex pattern. Rust regex syntax; literal text works unchanged."),
 	path: z
 		.string()
-		.describe("File, directory, or glob constraint. Bare dirs (`src`, `src/`) and globs (`*.ts`) work."),
+		.optional()
+		.describe("File, directory, or glob constraint. Bare dirs (`src`, `src/`) and globs (`*.ts`) work. Defaults to the workspace."),
 	case: z.boolean().describe("Case-sensitive matching. Default true; pass false to ignore case.").optional(),
 	gitignore: z.boolean().describe("Respect .gitignore. Default true; false falls back to the native tool.").optional(),
 	skip: z.number().int().min(0).describe("Files to skip before the page window (native-compatible paging).").optional().nullable(),
@@ -36,11 +37,14 @@ const TIME_BUDGET_MS = 10_000;
 const MAX_FETCH_PAGES = 4;
 const MAX_PAGE_SIZE = 2000;
 
+type MatchGroup = [string, GrepMatch[]];
+
 interface GrepCursorPayload {
 	query: string;
-	cursor: GrepCursor;
+	cursor: GrepCursor | null;
 	pageSize: number;
 	perFile: number;
+	pending: MatchGroup[];
 }
 
 function clamp(value: number, min: number, max: number): number {
@@ -63,14 +67,18 @@ function isSingleFileScope(path: string | undefined, cwd: string): boolean {
 	}
 }
 
-function groupMatches(matches: readonly GrepMatch[], perFile: number): [string, GrepMatch[]][] {
-	const groups = new Map<string, GrepMatch[]>();
+function mergeMatches(groups: MatchGroup[], matches: readonly GrepMatch[], perFile: number): void {
+	const index = new Map(groups.map(([path], position) => [path, position]));
 	for (const match of matches) {
-		const group = groups.get(match.relativePath);
-		if (group === undefined) groups.set(match.relativePath, [match]);
-		else if (group.length < perFile) group.push(match);
+		const position = index.get(match.relativePath);
+		if (position === undefined) {
+			index.set(match.relativePath, groups.length);
+			groups.push([match.relativePath, [match]]);
+			continue;
+		}
+		const group = groups[position]![1];
+		if (group.length < perFile) group.push(match);
 	}
-	return [...groups.entries()];
 }
 
 export function createGrepTool(runtime: FffRuntime): ToolDefinition {
@@ -101,6 +109,7 @@ export function createGrepTool(runtime: FffRuntime): ToolDefinition {
 			});
 			if (reason !== undefined) return fallback();
 
+			const scope = `grep:${cwd}`;
 			const singleFile = isSingleFileScope(params.path, cwd);
 			const perFile = singleFile ? SINGLE_FILE_MATCHES : MULTI_FILE_PER_FILE_MATCHES;
 			const limit = clamp(params.limit ?? DEFAULT_FILE_LIMIT, 1, MAX_FILE_LIMIT);
@@ -108,6 +117,11 @@ export function createGrepTool(runtime: FffRuntime): ToolDefinition {
 			const context = clamp(params.context ?? 0, 0, CONTEXT_MAX);
 			const pattern = params.case === false ? `(?i)${params.pattern}` : params.pattern;
 			const query = buildGrepQuery(pathEntries(params.path)[0], pattern, params.exclude, cwd);
+
+			const stored = params.cursor === undefined ? undefined : runtime.cursors.get<GrepCursorPayload>(scope, params.cursor);
+			if (params.cursor !== undefined && stored === undefined) {
+				return textResult(`Unknown cursor "${params.cursor}"; rerun the search without cursor.`);
+			}
 
 			if (signal?.aborted) throw new Error("Operation aborted");
 			let finder;
@@ -118,23 +132,20 @@ export function createGrepTool(runtime: FffRuntime): ToolDefinition {
 				return fallback();
 			}
 
-			const stored = params.cursor === undefined ? undefined : runtime.cursors.get<GrepCursorPayload>(params.cursor);
-			if (params.cursor !== undefined && stored === undefined) {
-				return textResult(`Unknown cursor "${params.cursor}"; rerun the search without cursor.`);
-			}
-
+			const offset = stored === undefined ? skip : 0;
 			const pageSize = stored?.pageSize ?? clamp((skip + limit) * perFile + 1, 50, MAX_PAGE_SIZE);
-			let cursor: GrepCursor | null = stored?.cursor ?? null;
-			const matches: GrepMatch[] = [];
-			let next: GrepCursor | null = null;
+			const groups: MatchGroup[] = stored === undefined ? [] : stored.pending;
+			let next: GrepCursor | null = stored?.cursor ?? null;
 			let regexFallbackError: string | undefined;
-			for (let page = 0; page < (stored === undefined ? MAX_FETCH_PAGES : 1); page++) {
+			for (let page = 0; page < MAX_FETCH_PAGES; page++) {
+				if (groups.length >= offset + limit) break;
+				if (stored !== undefined && next === null) break;
 				const result = finder.grep(stored?.query ?? query, {
 					mode: "regex",
 					smartCase: false,
 					maxMatchesPerFile: stored?.perFile ?? perFile,
 					pageSize,
-					cursor,
+					cursor: next,
 					beforeContext: context,
 					afterContext: context,
 					timeBudgetMs: TIME_BUDGET_MS,
@@ -144,34 +155,30 @@ export function createGrepTool(runtime: FffRuntime): ToolDefinition {
 					runtime.log(`fff grep failed, falling back to native: ${result.error}`);
 					return fallback();
 				}
-				matches.push(...result.value.items);
+				mergeMatches(groups, result.value.items, perFile);
 				regexFallbackError = result.value.regexFallbackError ?? regexFallbackError;
 				next = result.value.nextCursor;
-				cursor = next;
-				if (stored !== undefined || next === null) break;
-				if (groupMatches(matches, perFile).length >= skip + limit) break;
+				if (next === null) break;
 			}
 
-			if (matches.length === 0 && singleFile && stored === undefined) return fallback();
-			const ordered = groupMatches(matches, perFile);
-			const window = ordered.slice(skip, skip + limit);
+			if (groups.length === 0 && singleFile && stored === undefined) return fallback();
+			const window = groups.slice(offset, offset + limit);
+			const pending = groups.slice(offset + window.length);
+			const more = pending.length > 0 || next !== null;
 			const notices: string[] = [];
 			if (regexFallbackError !== undefined) {
 				notices.push(`Invalid regex (${regexFallbackError}); matched literally instead.`);
 			}
-			const more = ordered.length > skip + window.length || next !== null;
 			if (more) {
-				const total = next === null ? `${ordered.length}` : `${ordered.length}+`;
-				notices.push(
-					`Showing files ${skip + 1}-${skip + window.length} of ${total}. Use skip=${skip + window.length} for the next page.`,
-				);
-			}
-			if (next !== null) {
-				const token = runtime.cursors.store({
+				const total = next === null ? `${offset + groups.length}` : `${offset + groups.length}+`;
+				const nextHint = stored === undefined ? ` Use skip=${offset + window.length} for the next page.` : "";
+				notices.push(`Showing files ${offset + 1}-${offset + window.length} of ${total}.${nextHint}`);
+				const token = runtime.cursors.store(scope, {
 					query: stored?.query ?? query,
 					cursor: next,
 					pageSize,
 					perFile,
+					pending,
 				} satisfies GrepCursorPayload);
 				notices.push(`Continue with cursor="${token}"`);
 			}

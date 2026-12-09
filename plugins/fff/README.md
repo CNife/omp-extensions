@@ -21,10 +21,11 @@ FFF 不擅长的输入一律 `ctx.invokeTool("grep"/"glob", ...)` 交给原生�
 | 显式 `gitignore: false` | `gitignore-off` |
 | 跨行模式（`\n`） | `multiline` |
 | 工作区外路径、缺失路径、点目录（`.github`） | `outside-workspace` / `missing-path` / `hidden-path` |
+| `glob` 的普通通配符在非 git 工作区请求隐藏文件（`hidden` 非 `false`） | `hidden-not-indexed` |
 | `glob` 的 `{a,b}` 交替 | `brace-alternation` |
 | cwd 是 `/` 或 `$HOME`，或 `OMP_FFF_DISABLE=1` | `fs-root` / `home-dir` / `disabled` |
 
-FFF 索引不收录点文件与被 ignore 的文件，所以点文件相关查询也走原生；`hidden: false` 在 FFF 结果上再过滤一次。显式点名一个文件却零命中时同样回落原生，避免把「未收录」误报成「不匹配」。索引创建失败或 FFF 调用报错时同一工具调用直接回落，并把原因写进日志。
+FFF 在 git 仓库内会收录点文件（`.git` 与被 ignore 的除外），所以 `glob` 默认 `hidden: true` 仍由 FFF 返回点文件；非 git 工作区的索引会跳过点文件，此时普通通配符回落原生（裸名字的模糊查找仍由 FFF 处理）。`hidden: false` 在 FFF 结果上再过滤一次。显式点名一个文件却零命中时同样回落原生，避免把「未收录」误报成「不匹配」。索引创建失败、初始扫描超时或 FFF 调用报错时同一工具调用直接回落，并把原因写进日志。
 
 ## 配置
 
@@ -46,7 +47,7 @@ FFF 索引不收录点文件与被 ignore 的文件，所以点文件相关查�
 
 ## 生命周期
 
-按工具调用的 `ctx.cwd` 延迟建索引，同一 cwd 复用 `FileFinder`（并发调用共享同一个 in-flight 初始化）；cwd 变化时销毁旧实例再建；`session_shutdown` 释放原生实例并清空 cursor。cwd 为 `/` 或 `$HOME` 时从不建索引。
+按工具调用的 `ctx.cwd` 延迟建索引，同一 cwd 复用 `FileFinder`（并发调用共享同一个 in-flight 初始化，扫描完成后才对外发布）；cwd 变化时销毁旧实例再建；`session_shutdown` 释放原生实例并清空 cursor。cwd 为 `/` 或 `$HOME` 时从不建索引。cursor 绑定工具与 cwd，跨工作区或跨工具使用会按未知 cursor 拒绝。
 
 ## 依赖
 

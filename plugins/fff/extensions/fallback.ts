@@ -60,6 +60,16 @@ function baseOf(entry: string): string {
 	return joined.length === 0 ? "." : joined;
 }
 
+export function isGitRepoWorkspace(cwd: string): boolean {
+	let dir = resolve(cwd);
+	while (true) {
+		if (existsSync(resolve(dir, ".git"))) return true;
+		const parent = dirname(dir);
+		if (parent === dir) return false;
+		dir = parent;
+	}
+}
+
 function commonReason(entries: readonly string[], ctx: FallbackContext): FallbackReason | undefined {
 	if (!ctx.enabled) return "disabled";
 	if (dirname(ctx.cwd) === ctx.cwd) return "fs-root";

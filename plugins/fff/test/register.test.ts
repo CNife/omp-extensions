@@ -4,6 +4,7 @@ import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { ExtensionAPI, ExtensionCommandContext, ToolDefinition } from "@oh-my-pi/pi-coding-agent";
+import type { FileFinderApi } from "@ff-labs/fff-node";
 import { createPlugin } from "../extensions/index.ts";
 import type { SdkModule } from "../extensions/sdk.ts";
 import { fakeFinder } from "./helpers.ts";
@@ -37,9 +38,8 @@ function sdk(find: ReturnType<typeof fakeFinder>): SdkModule {
 	return { FileFinder: { create: () => ({ ok: true, value: find }) } } as unknown as SdkModule;
 }
 
-function setup() {
+function setup(finder: FileFinderApi = fakeFinder()) {
 	const rec = recorder();
-	const finder = fakeFinder();
 	const plugin = createPlugin(rec.pi, {
 		agentDir: mkdtempSync(join(tmpdir(), "fff-register-")),
 		homeDir: "/home/fixture",
@@ -60,6 +60,16 @@ test("只注册 grep 与 glob，均为 essential + read，绝不碰 find", () =>
 		strictEqual(tool.approval, "read");
 	}
 	ok(!rec.tools.some((tool) => tool.name === "find"));
+});
+
+test("grep 注册的参数校验接受只传 pattern", () => {
+	const { rec } = setup();
+	const grep = rec.tools.find((tool) => tool.name === "grep")!;
+	const parsed = (grep.parameters as { parse(value: unknown): { pattern: string; path?: string } }).parse({
+		pattern: "beta",
+	});
+	strictEqual(parsed.pattern, "beta");
+	strictEqual(parsed.path, undefined);
 });
 
 test("注册 /fff-health 与 /fff-rescan，并订阅 session_shutdown", () => {
@@ -84,26 +94,30 @@ test("/fff-health 报告配置、数据路径与索引状态", async () => {
 });
 
 test("/fff-rescan 在无索引时清空错误，有索引时触发重扫", async () => {
-	const { rec, plugin, finder } = setup();
+	let rescans = 0;
+	const finder = fakeFinder({ scanFiles: () => (rescans++, { ok: true, value: undefined }) });
+	const { rec, plugin } = setup(finder);
 	const messages: string[] = [];
 	const ctx = { ui: { notify: (text: string) => messages.push(text) } } as unknown as ExtensionCommandContext;
 	const rescan = rec.commands[1]!;
 	await rescan.handler("", ctx);
 	strictEqual(messages.at(-1), "fff: rescan started");
+	strictEqual(rescans, 0);
 	await plugin.host.acquire("/work");
 	await rescan.handler("", ctx);
 	strictEqual(messages.at(-1), "fff: rescan started");
-	ok(finder !== undefined);
+	strictEqual(rescans, 1);
 });
 
 test("session_shutdown 释放原生实例并清空 cursor", async () => {
 	const { rec, plugin } = setup();
 	const finder = await plugin.host.acquire("/work");
 	strictEqual(finder.isDestroyed, false);
-	plugin.cursors.store({ demo: true });
+	const token = plugin.cursors.store("grep:/work", { demo: true });
+	deepStrictEqual(plugin.cursors.get("grep:/work", token), { demo: true });
 	await rec.handlers.session_shutdown?.();
 	strictEqual(finder.isDestroyed, true);
-	strictEqual(plugin.cursors.get("t_c1"), undefined);
+	strictEqual(plugin.cursors.get("grep:/work", token), undefined);
 	strictEqual(plugin.host.current, null);
 });
 
