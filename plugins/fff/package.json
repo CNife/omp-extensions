@@ -1,0 +1,22 @@
+{
+  "name": "fff",
+  "version": "0.1.0",
+  "description": "FFF 原生索引驱动 grep / glob 覆盖（不碰 find）",
+  "private": true,
+  "license": "MIT",
+  "author": "CNife <CNife@vip.qq.com>",
+  "homepage": "https://github.com/CNife/omp-extensions#readme",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/CNife/omp-extensions.git"
+  },
+  "bugs": {
+    "url": "https://github.com/CNife/omp-extensions/issues"
+  },
+  "omp": {
+    "extensions": ["./extensions/index.ts"]
+  },
+  "dependencies": {
+    "@ff-labs/fff-node": "^0.11.0"
+  }
+}
