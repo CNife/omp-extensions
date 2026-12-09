@@ -6,8 +6,8 @@
 
 | 工具 | loadMode | approval | 说明 |
 | --- | --- | --- | --- |
-| `grep` | `essential` | `read` | 兼容 `pattern`、`path`、`case`、`gitignore`、`skip`；额外 `exclude`、`context`、`limit`、`cursor`。按文件分组，输出与原生同形状（`# dir/`、`## file`、`*line\|text`），文件头带 `[modified in git]` / frecency 标注。|
-| `glob` | `essential` | `read` | 兼容 `pattern`、`path`、`hidden`、`gitignore`、`limit`；通配符走 FFF glob，裸名字走 FFF 模糊查找，`cursor` 分页。|
+| `grep` | `essential` | `read` | 兼容 `pattern`、`path`、`case`、`gitignore`、`skip`；额外 `exclude`、`context`、`limit`、`cursor`。按文件分组，行格式与原生一致（`# dir/`、`## file`、`*line\|text`），文件头带 `[modified in git]` / frecency 标注；分组顺序保持 FFF 排序，同一目录可能被拆成多段标题，根目录文件不进目录分组。`skip` 与 `cursor` 都按文件推进，跨页续读不重复也不漏掉文件。|
+| `glob` | `essential` | `read` | 兼容 `pattern`、`path`、`hidden`、`gitignore`、`limit`；通配符走 FFF glob，裸名字走 FFF 模糊查找，`cursor` 分页。结果按 frecency / git 排序，路径树标题同样按需重复，根目录文件直接列名字。|
 
 ## 回落原生
 
@@ -18,12 +18,12 @@ FFF 不擅长的输入一律 `ctx.invokeTool("grep"/"glob", ...)` 交给原生�
 | `help://`、`skill://`、`http://` 等内部 URL | `internal-url` |
 | `ssh://`（宿主把远程访问归为 exec 审批） | 直接拒绝，不回落 |
 | `file.ts:10-20`、`:raw`、`:conflicts` | `line-selector` |
-| `path` 用 `;` 分隔多条目、`!` 排除条目 | `multi-path` / `exclude-entry` |
+| `path` 用 `;` 分隔多条目、`glob` 的 `path` 用空格分隔多个通配符、`!` 排除条目 | `multi-path` / `exclude-entry` |
 | 显式 `gitignore: false` | `gitignore-off` |
 | 跨行模式（`\n`） | `multiline` |
 | 工作区外路径、缺失路径、点目录（`.github`） | `outside-workspace` / `missing-path` / `hidden-path` |
 | `grep` 在非 git 工作区（FFF 索引跳过点文件，原生默认搜索隐藏文件） | `hidden-not-indexed` |
-| `glob` 的普通通配符在非 git 工作区请求隐藏文件（`hidden` 非 `false`） | `hidden-not-indexed` |
+| `glob` 的普通通配符在非 git 工作区请求隐藏文件（`hidden` 非 `false`） | 索引不收录点文件，在工具内判定回落 |
 | `glob` 的 `{a,b}` 交替 | `brace-alternation` |
 | cwd 是 `/` 或 `$HOME`，或 `OMP_FFF_DISABLE=1` | `fs-root` / `home-dir` / `disabled` |
 

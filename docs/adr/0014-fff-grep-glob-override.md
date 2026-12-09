@@ -11,7 +11,7 @@
 - **不做 aux finder**：`grep`/`glob` 的 `path` 落到工作区外时直接回落原生。FFF 的第二个索引要重新扫一棵树（可能覆盖 `$HOME`），收益只是排序，不值得在工具调用里等待。
 - **不做 `@` 补全**：本插件的产出是工具行为，补全属于交互层，与本次目标无关；注册 `addAutocompleteProvider` 只会扩大与宿主 TUI 的耦合面。
 - **依赖交给 marketplace 安装**：插件 `package.json` 声明 `@ff-labs/fff-node`，marketplace 复制缓存后执行 `bun install --production --ignore-scripts`（`extensibility/plugins/marketplace/cache.ts` 的 `DEPENDENCY_INSTALL_ARGS`）。因此不在扩展运行时跑 `bun install`（旧 fff 插件的做法），也不声明 `peerDependencies`，避免安装面被额外的包污染。
-- **保留原生输出形状**：`grep` 用 `# dir/` + `## file` + `*line|text` 的分组树与 `[modified in git]` / frecency 标注，`glob` 复用同一套路径树。模型对这套排版已有先验，覆盖后不必重新适应；代价是本仓多了一份小的树实现（`extensions/path-tree.ts`），而不是依赖宿主内部模块。
+- **保留原生输出形状、但不重排顺序**：`grep` 用 `# dir/` + `## file` + `*line|text` 的行格式与 `[modified in git]` / frecency 标注，`glob` 复用同一套路径树。行格式与原生一致，模型不必重新适应；分组顺序保留 FFF 的 frecency / git 排序，同一目录的文件被别的目录隔开时目录标题重复出现，根目录文件不属于任何目录分组（`grep` 以自己的标题列出、`glob` 直接列名字）——原生「按目录重排」的样式被有意放弃。代价是本仓多了一份小的树实现（`extensions/path-tree.ts`），而不是依赖宿主内部模块。
 
 ## 考虑过的选项
 
@@ -24,5 +24,5 @@
 
 - 首次 `grep`/`glob` 调用会等待建索引（上限 `scanTimeoutMs`，默认 15s）；扫描完成后实例才对外发布，并发调用不会从半成品索引取结果。扫描超时则销毁实例并回落原生，本 cwd 缓存错误；之后复用 watcher 维护的索引，`/fff-rescan` 可清空重试。
 - FFF 不索引被 ignore 的文件；点文件只在 git 仓库内收录（`.git` 与被 ignore 的除外）。因此 `glob` 默认 `hidden: true` 的普通通配符在 git 仓库里仍返回点文件，非 git 工作区则回落原生（裸名字的模糊查找仍走 FFF）；`hidden: false` 在结果上再过滤并继续向后取页，直到凑满可见结果。`grep` 在非 git 工作区一律回落原生，与原生默认搜索隐藏文件的语义对齐。显式点文件模式（`.env*`、`.github/**`）与 `grep` 的点目录路径直接回落原生。这是与原生语义的差异，写进了插件 README 的回落表。
-- `grep` 的 `limit` 表示单页文件数（默认 20、上限 50），`skip` 保持原生「跳过文件」语义；FFF 自有 cursor 只用于跨页延续，二者不混用。取页时已取回但未展示的文件组、尚未消费的 `skip`，以及原始的 `context` / `perFile` 都随 cursor 保存，续页从这些状态继续，不会因 FFF 页边界跳号或改变搜索参数；末尾文件的匹配未取全时不会提前输出，避免同一文件拆成两组。cursor 同时绑定工具与 cwd，跨工作区或跨工具使用按未知 cursor 拒绝。
+- `grep` 的 `limit` 表示单页文件数（默认 20、上限 50），`skip` 保持原生「跳过文件」语义；FFF 自有 cursor 只用于跨页延续，二者不混用。取页时已取回但未展示的文件组、尚未消费的 `skip`，以及原始的 `context` / `perFile` 都随 cursor 保存，续页从这些状态继续，不会因 FFF 页边界跳号或改变搜索参数；末尾文件的匹配未取全时不会提前输出，避免同一文件拆成两组；已被 `skip` 计数、但取页在该文件中途截断的那个文件也随 cursor 记住，续页继续跳过它而不是再计一次。cursor 同时绑定工具与 cwd，跨工作区或跨工具使用按未知 cursor 拒绝。
 - 根 `package.json` 的 `@oh-my-pi/pi-*` devDeps 跟 PATH 上的 omp 19.4.9 对齐，并新增 `@ff-labs/fff-node` 供 `tsc` 与冒烟解析；插件只 `import type` 宿主包，运行期依赖由 OMP 提供。
