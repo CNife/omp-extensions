@@ -1,6 +1,6 @@
 {
   "name": "fff",
-  "version": "0.2.2",
+  "version": "0.2.3",
   "description": "FFF 原生索引驱动的附加 ffgrep / fffind 工具（不覆盖内置 grep / glob）",
   "private": true,
   "license": "MIT",
