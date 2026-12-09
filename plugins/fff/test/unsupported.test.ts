@@ -46,6 +46,9 @@ test("grep: 多路径与排除条目不接管", () => {
 	strictEqual(grepUnsupportedReason({ pattern: "x", path: "!src" }, ctx), "exclude-entry");
 	strictEqual(grepUnsupportedReason({ pattern: "x", exclude: "!test/" }, ctx), "exclude-entry");
 	strictEqual(grepUnsupportedReason({ pattern: "x", exclude: ["test/", "!docs/"] }, ctx), "exclude-entry");
+	strictEqual(grepUnsupportedReason({ pattern: "x", exclude: "test/,!docs/" }, ctx), "exclude-entry");
+	strictEqual(grepUnsupportedReason({ pattern: "x", exclude: "test/ !docs/" }, ctx), "exclude-entry");
+	strictEqual(grepUnsupportedReason({ pattern: "x", exclude: ["test/", "docs/ !assets/"] }, ctx), "exclude-entry");
 	strictEqual(grepUnsupportedReason({ pattern: "x", exclude: "test/" }, ctx), undefined);
 	strictEqual(grepUnsupportedReason({ pattern: "x", exclude: ["test/", "*.min.js"] }, ctx), undefined);
 });
@@ -102,6 +105,9 @@ test("glob: 多模式、brace、隐藏模式与普通模式", () => {
 	strictEqual(globUnsupportedReason({ pattern: "*.ts" }, ctx), undefined);
 	strictEqual(globUnsupportedReason({ path: "src/*.ts docs/*.md" }, ctx), "multi-path");
 	strictEqual(globUnsupportedReason({ path: "my docs/file.md" }, ctx), undefined);
+	strictEqual(globUnsupportedReason({ pattern: "../outside/*.ts" }, ctx), "outside-workspace");
+	strictEqual(globUnsupportedReason({ path: "src", pattern: "../../outside/*.ts" }, ctx), "outside-workspace");
+	strictEqual(globUnsupportedReason({ path: "src", pattern: "../*.ts" }, ctx), undefined);
 	strictEqual(globUnsupportedReason({ path: "src" }, ctx), undefined);
 	strictEqual(globUnsupportedReason({}, ctx), undefined);
 	strictEqual(globUnsupportedReason({ path: "skill://x" }, ctx), "internal-url");

@@ -6,7 +6,7 @@ import type { FileItem, SearchOptions } from "@ff-labs/fff-node";
 import { fileAnnotation, formatGlobPaths } from "./format.ts";
 import { GLOB_META, isStandaloneTarget, pathEntries, type GlobParams } from "./params.ts";
 import type { FffRuntime } from "./runtime.ts";
-import { globUnsupportedReason, indexFailureMessage, isGitRepoWorkspace, unsupportedMessage } from "./unsupported.ts";
+import { globUnsupportedReason, indexFailureMessage, isGitRepoWorkspace, unindexedMessage, unsupportedMessage } from "./unsupported.ts";
 
 export const GLOB_SCHEMA = z.object({
 	pattern: z.string().describe("Glob (`*.ts`, `src/**/*.rs`) or a bare name fragment (`sdk.ts`, `fff`) for FFF fuzzy lookup.").optional(),
@@ -153,7 +153,11 @@ export function createGlobTool(runtime: FffRuntime): ToolDefinition {
 			const annotations = new Map(window.map((item) => [item.relativePath, fileAnnotation(item)]));
 			const paths = window.map((item) => item.relativePath);
 			const body =
-				window.length === 0 ? "No files found matching pattern" : formatGlobPaths(paths, (path) => annotations.get(path) ?? "");
+				window.length === 0
+					? request.kind === "glob" && request.exact === true
+						? unindexedMessage("glob", request.query)
+						: "No files found matching pattern"
+					: formatGlobPaths(paths, (path) => annotations.get(path) ?? "");
 			const notices: string[] = [];
 			if (more) {
 				const token = runtime.cursors.store(scope, {

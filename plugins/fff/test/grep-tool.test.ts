@@ -249,13 +249,17 @@ test("ffgrep 空模式直接报错，不触碰索引", async () => {
 	strictEqual(acquired.length, 0);
 });
 
-test("ffgrep 显式文件在 FFF 零命中时如实报告无匹配", async () => {
+test("ffgrep 显式文件只保留该文件的结果，未收录时提示内置 grep", async () => {
 	const cwd = workspace();
-	const { finder } = recordingFinder([]);
+	const { finder } = recordingFinder([grepMatch("src/other.ts", 1, "beta")]);
 	const { runtime } = runtimeWith(finder);
 	const { ctx } = contextWith(cwd);
-	const result = await createGrepTool(runtime).execute("t1", { pattern: "beta", path: "src/a.ts" }, undefined, undefined, ctx);
-	strictEqual(textOf(result), "No matches found");
+	const tool = createGrepTool(runtime);
+	const fallback = await tool.execute("t1", { pattern: "beta", path: "src/a.ts" }, undefined, undefined, ctx);
+	const fallbackText = textOf(fallback);
+	ok(!fallbackText.includes("other.ts"), fallbackText);
+	ok(fallbackText.includes("built-in grep"), fallbackText);
+	ok(fallbackText.includes("src/a.ts"), fallbackText);
 });
 
 test("ffgrep 续页不拆分跨页文件的剩余匹配", async () => {

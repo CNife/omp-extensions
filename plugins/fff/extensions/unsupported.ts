@@ -5,7 +5,6 @@ import {
 	hasBraceAlternation,
 	hasHiddenSegment,
 	INTERNAL_URL,
-	isStandaloneTarget,
 	LINE_SELECTOR,
 	looksLikeMultipleGlobs,
 	pathEntries,
@@ -109,6 +108,12 @@ function commonReason(
 	return undefined;
 }
 
+function excludeEntries(value: string | readonly string[] | undefined): string[] {
+	if (value === undefined) return [];
+	const list = Array.isArray(value) ? value : [value as string];
+	return list.flatMap((item) => item.split(/[,\s]+/).filter((part) => part.length > 0));
+}
+
 export function grepUnsupportedReason(
 	params: Pick<GrepParams, "pattern" | "path" | "gitignore" | "exclude">,
 	ctx: UnsupportedContext,
@@ -117,7 +122,7 @@ export function grepUnsupportedReason(
 	const effective = entries.length > 0 ? entries : ["."];
 	const reason = commonReason(effective, pathTargets(params.path), ctx);
 	if (reason !== undefined) return reason;
-	if (pathEntries(params.exclude).some((entry) => entry.startsWith("!"))) return "exclude-entry";
+	if (excludeEntries(params.exclude).some((entry) => entry.startsWith("!"))) return "exclude-entry";
 	if (!isGitRepoWorkspace(ctx.cwd)) return "hidden-not-indexed";
 	if (params.gitignore === false) return "gitignore-off";
 	if (params.pattern.includes("\n") || params.pattern.includes("\\n")) return "multiline";
@@ -139,7 +144,13 @@ export function globUnsupportedReason(
 		if (INTERNAL_URL.test(pattern)) return "internal-url";
 		if (LINE_SELECTOR.test(pattern)) return "line-selector";
 		if (pattern.includes(";")) return "multi-path";
-		if (isStandaloneTarget(pattern) && (pattern.startsWith("~") || !isWithinWorkspace(pattern, ctx.cwd))) return "outside-workspace";
+		if (pattern.startsWith("~")) return "outside-workspace";
+		const base = entries[0];
+		const combined =
+			base !== undefined && base.length > 0 && base !== "." && !isAbsolute(pattern)
+				? `${base.replace(/\/+$/, "")}/${pattern}`
+				: pattern;
+		if (!isWithinWorkspace(combined, ctx.cwd)) return "outside-workspace";
 		if (pattern.startsWith("!")) return "exclude-entry";
 		if (hasHiddenSegment(pattern)) return "hidden-path";
 		if (hasBraceAlternation(pattern)) return "brace-alternation";
@@ -150,6 +161,11 @@ export function globUnsupportedReason(
 
 export function unsupportedMessage(tool: "grep" | "glob", reason: UnsupportedReason): string {
 	return `ff${tool === "grep" ? "grep" : "find"} does not handle ${REASON_TEXT[reason]}; use the built-in ${tool} tool instead.`;
+}
+
+export function unindexedMessage(tool: "grep" | "glob", target: string): string {
+	const noun = tool === "grep" ? "matches" : "files";
+	return `No ${noun} found in the FFF index for ${target}; it may not be indexed (for example gitignored), so use the built-in ${tool} tool instead.`;
 }
 
 export function indexFailureMessage(tool: "grep" | "glob", error: string): string {

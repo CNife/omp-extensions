@@ -22,10 +22,11 @@
 | `help://`、`skill://`、`local://`、`http(s)://`、`ssh://` 等内部 URL | 提示用内置工具 |
 | `file.ts:10-20`、`:raw`、`:conflicts` 行选择器（`path` 或 `fffind` 的 `pattern`） | 提示用内置工具 |
 | `path` 或 `fffind` 的 `pattern` 用 `;` 分隔多条目（含尾随 `;`）、`fffind` 的 `path` 用空格分隔多个通配符 | 提示用内置工具 |
-| `!` 排除条目（`path` 或 `ffgrep` 的 `exclude`） | 提示用内置工具 |
+| `!` 排除条目（`path` 或 `ffgrep` 的 `exclude`；`exclude` 按逗号 / 空格拆出的每一项都算） | 提示用内置工具 |
 | 显式 `gitignore: false` | 提示用内置工具 |
 | 跨行模式（`\n`） | 提示用内置工具 |
-| 工作区外路径、缺失路径、点目录（`.github`） | 提示用内置工具 |
+| 工作区外路径、缺失路径、点目录（`.github`）；`fffind` 的 `pattern` 按与 `path` 组合后的目标判断 | 提示用内置工具 |
+| 显式指定的文件未被 FFF 收录（例如被 gitignore） | 结果只保留该文件；零命中时提示可能未收录并用内置工具 |
 | `grep` 在非 git 工作区（FFF 索引跳过点文件） | 提示用内置工具 |
 | `fffind` 的普通通配符在非 git 工作区请求隐藏文件 | 提示用内置工具 |
 | `fffind` 的 `{a,b}` 交替 | 提示用内置工具 |

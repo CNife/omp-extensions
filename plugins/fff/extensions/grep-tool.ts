@@ -1,13 +1,13 @@
 import { z } from "@oh-my-pi/pi-coding-agent";
 import type { AgentToolResult, ExtensionContext, ToolDefinition } from "@oh-my-pi/pi-coding-agent";
 import { statSync } from "node:fs";
-import { isAbsolute, resolve } from "node:path";
+import { isAbsolute, relative, resolve, sep } from "node:path";
 import type { GrepCursor, GrepMatch } from "@ff-labs/fff-node";
 import { formatGrepMatches } from "./format.ts";
 import { GLOB_META, pathEntries, type GrepParams } from "./params.ts";
 import { buildGrepQuery } from "./query.ts";
 import type { FffRuntime } from "./runtime.ts";
-import { grepUnsupportedReason, indexFailureMessage, unsupportedMessage } from "./unsupported.ts";
+import { grepUnsupportedReason, indexFailureMessage, unindexedMessage, unsupportedMessage } from "./unsupported.ts";
 
 export const GREP_SCHEMA = z.object({
 	pattern: z.string().describe("Regex pattern. Rust regex syntax; literal text works unchanged."),
@@ -46,6 +46,7 @@ interface GrepCursorPayload {
 	context: number;
 	skip: number;
 	skipPath: string | null;
+	target: string | null;
 	pending: MatchGroup[];
 }
 
@@ -58,20 +59,23 @@ function textResult(text: string): AgentToolResult<unknown> {
 	return { content: [{ type: "text", text }] };
 }
 
-function isSingleFileScope(path: string | undefined, cwd: string): boolean {
+function singleFileTarget(path: string | undefined, cwd: string): string | null {
 	const entry = pathEntries(path)[0];
-	if (entry === undefined || GLOB_META.test(entry) || entry.startsWith("!")) return false;
+	if (entry === undefined || GLOB_META.test(entry) || entry.startsWith("!")) return null;
 	const absolute = isAbsolute(entry) ? entry : resolve(cwd, entry);
 	try {
-		return statSync(absolute).isFile();
+		if (!statSync(absolute).isFile()) return null;
 	} catch {
-		return false;
+		return null;
 	}
+	const rel = relative(cwd, absolute).split(sep).join("/");
+	return rel.length === 0 ? null : rel;
 }
 
-function mergeMatches(groups: MatchGroup[], matches: readonly GrepMatch[], perFile: number): void {
+function mergeMatches(groups: MatchGroup[], matches: readonly GrepMatch[], perFile: number, target: string | null): void {
 	const index = new Map(groups.map(([path], position) => [path, position]));
 	for (const match of matches) {
+		if (target !== null && match.relativePath !== target) continue;
 		const position = index.get(match.relativePath);
 		if (position === undefined) {
 			index.set(match.relativePath, groups.length);
@@ -111,8 +115,8 @@ export function createGrepTool(runtime: FffRuntime): ToolDefinition {
 			if (reason !== undefined) return textResult(unsupportedMessage("grep", reason));
 
 			const scope = `ffgrep:${cwd}`;
-			const singleFile = isSingleFileScope(params.path, cwd);
-			const perFile = singleFile ? SINGLE_FILE_MATCHES : MULTI_FILE_PER_FILE_MATCHES;
+			const computedTarget = singleFileTarget(params.path, cwd);
+			const perFile = computedTarget !== null ? SINGLE_FILE_MATCHES : MULTI_FILE_PER_FILE_MATCHES;
 			const limit = clamp(params.limit ?? DEFAULT_FILE_LIMIT, 1, MAX_FILE_LIMIT);
 			const skip = Math.max(0, Math.floor(params.skip ?? 0));
 			const context = clamp(params.context ?? 0, 0, CONTEXT_MAX);
@@ -123,6 +127,7 @@ export function createGrepTool(runtime: FffRuntime): ToolDefinition {
 			if (params.cursor !== undefined && stored === undefined) {
 				return textResult(`Unknown cursor "${params.cursor}"; rerun the search without cursor.`);
 			}
+			const target = stored === undefined ? computedTarget : stored.target;
 
 			if (signal?.aborted) throw new Error("Operation aborted");
 			let finder;
@@ -175,7 +180,7 @@ export function createGrepTool(runtime: FffRuntime): ToolDefinition {
 						skipPath = null;
 					}
 				}
-				mergeMatches(groups, matches, effectivePerFile);
+				mergeMatches(groups, matches, effectivePerFile, target);
 				regexFallbackError = result.value.regexFallbackError ?? regexFallbackError;
 				next = result.value.nextCursor;
 				if (next === null) break;
@@ -223,12 +228,18 @@ export function createGrepTool(runtime: FffRuntime): ToolDefinition {
 					context: contextLines,
 					skip: remainingSkip,
 					skipPath: nextSkipPath,
+					target,
 					pending: pending.map(([path, matches]) => [path, [...matches]] as MatchGroup),
 				} satisfies GrepCursorPayload);
 				notices.push(`Continue with cursor="${token}"`);
 			}
 
-			const body = window.length === 0 ? "No matches found" : formatGrepMatches(window.map(([path, matches]) => ({ path, matches })));
+			const body =
+				window.length === 0
+					? target !== null && groups.length === 0 && offset === 0
+						? unindexedMessage("grep", target)
+						: "No matches found"
+					: formatGrepMatches(window.map(([path, matches]) => ({ path, matches })));
 			const text = notices.length === 0 ? body : `${body}\n\n[${notices.join(". ")}]`;
 			return {
 				content: [{ type: "text", text }],

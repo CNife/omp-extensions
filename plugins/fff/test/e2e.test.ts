@@ -111,3 +111,26 @@ test("真实 fff-node：cwd 为 $HOME 时提示内置工具，不建索引", { s
 	ok(textOf(result).includes("built-in grep"), textOf(result));
 	strictEqual(plugin.host.current, null);
 });
+
+test("真实 fff-node：显式指定被 ignore 的文件时提示内置工具", { skip: !binaryExists() }, async () => {
+	const root = fixtureRepo();
+	writeFileSync(join(root, ".gitignore"), "generated.txt\n");
+	writeFileSync(join(root, "generated.txt"), "beta from generated\n");
+	const { plugin, tools } = setup(root);
+	const { ctx } = contextWith(root);
+	const grep = tools.get("ffgrep")!;
+	const grepText = textOf(
+		await grep.execute("e2e-unindexed-grep", { pattern: "beta", path: "generated.txt" } as never, undefined, undefined, ctx),
+	);
+	ok(!grepText.includes("beta from generated"), grepText);
+	ok(grepText.includes("built-in grep"), grepText);
+	const scoped = textOf(
+		await grep.execute("e2e-single-file", { pattern: "beta", path: "src/deep/beta.ts" } as never, undefined, undefined, ctx),
+	);
+	ok(scoped.includes("beta.ts"), scoped);
+	ok(!scoped.includes("guide.md"), scoped);
+	const glob = tools.get("fffind")!;
+	const globText = textOf(await glob.execute("e2e-unindexed-glob", { path: "generated.txt" } as never, undefined, undefined, ctx));
+	ok(globText.includes("built-in glob"), globText);
+	plugin.host.destroy();
+});

@@ -184,13 +184,15 @@ test("fffind 空结果给出明确文案", async () => {
 	strictEqual(text, "No files found matching pattern");
 });
 
-test("fffind 显式文件在 FFF 无结果时如实报告", async () => {
+test("fffind 显式文件无结果时提示可能未收录并指向内置 glob", async () => {
 	const cwd = workspace();
 	const { finder } = recordingFinder([]);
 	const { runtime } = runtimeWith(finder);
 	const { ctx } = contextWith(cwd);
 	const result = await createGlobTool(runtime).execute("t1", { path: "src/a.ts" }, undefined, undefined, ctx);
-	strictEqual(textOf(result), "No files found matching pattern");
+	const text = textOf(result);
+	ok(text.includes("built-in glob"), text);
+	ok(text.includes("src/a.ts"), text);
 });
 
 test("fffind 独立目标在工作区外时提示内置 glob", async () => {
