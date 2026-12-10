@@ -9,7 +9,7 @@
 | 工具 | loadMode | approval | 说明 |
 | --- | --- | --- | --- |
 | `ffgrep` | `essential` | `read` | 普通文件内容搜索：`pattern`、`path`、`case`、`gitignore`、`skip`；额外 `exclude`、`context`、`limit`、`cursor`。按文件分组，行格式为 `# dir/`、`## file`、`*line\|text`，文件头带 `[modified in git]` / frecency 标注；分组顺序保持 FFF 排序，同一目录可能被拆成多段标题，根目录文件不进目录分组。`skip` 与 `cursor` 都按文件推进，跨页续读不重复也不漏掉文件。|
-| `fffind` | `essential` | `read` | 普通文件查找：`pattern`、`path`、`hidden`、`gitignore`、`limit`、`cursor`；通配符走 FFF glob，裸名字走 FFF 模糊查找。结果按 frecency / git 排序，路径树标题同样按需重复，根目录文件直接列名字。|
+| `fffind` | `essential` | `read` | 普通文件查找：`pattern`、`path`、`hidden`、`gitignore`、`limit`、`cursor`；通配符走 FFF glob，裸名字走 FFF 模糊查找。结果按 frecency / git 排序，路径树标题同样按需重复；根目录文件默认直接列名字，排在目录分组之后时先插一行 `# ./` 标题。|
 
 两个工具与内置 `grep` / `glob` 并存，模型可以自行选择；插件不再注册 `grep` / `glob` 这两个名字。
 
@@ -46,6 +46,8 @@
 
 配置文件 `<agentDir>/fff/config.json` 支持 `enabled`、`frecencyDbPath`、`historyDbPath`、`scanTimeoutMs`；环境变量优先于文件。数据库与 `~/.pi/agent/fff/`、fff.nvim 完全隔离。
 
+索引不跟随目录软链。旧版的 `followSymlinks` 配置项与 `OMP_FFF_FOLLOW_SYMLINKS` 已移除，残留字段与环境变量会被忽略（理由见 [ADR 0016](../../docs/adr/0016-fff-remove-follow-symlinks.md)）。
+
 ## 运维命令
 
 - `/fff-health`：配置、数据库路径、索引文件数 / watcher 状态、git 与库健康、上次错误。
@@ -53,7 +55,7 @@
 
 ## 生命周期
 
-按工具调用的 `ctx.cwd` 延迟建索引，同一 cwd 复用 `FileFinder`（并发调用共享同一个 in-flight 初始化，扫描完成后才对外发布）；cwd 变化时销毁旧实例再建；`session_shutdown` 释放原生实例并清空 cursor。cwd 为 `/` 或 `$HOME` 时从不建索引。cursor 绑定工具与 cwd，跨工作区或跨工具使用会按未知 cursor 拒绝。
+按工具调用的 `ctx.cwd` 延迟建索引，同一 cwd 复用 `FileFinder`（并发调用共享同一个 in-flight 初始化，扫描完成后才对外发布）；cwd 变化时销毁旧实例再建，等待旧初始化的并发调用改为共享新初始化；初始化期间宿主关闭则直接返回索引不可用，不再建索引或启动扫描；`session_shutdown` 释放原生实例并清空 cursor。cwd 为 `/` 或 `$HOME` 时从不建索引。cursor 绑定工具与 cwd，跨工作区或跨工具使用会按未知 cursor 拒绝。
 
 ## 依赖
 
