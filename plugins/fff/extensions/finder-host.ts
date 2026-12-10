@@ -75,11 +75,14 @@ export class FinderHost {
 	}
 
 	async #create(cwd: string): Promise<FileFinderApi> {
-		this.destroy();
+		this.#teardown();
 		const generation = this.#generation;
 		this.#error = undefined;
 		this.#cwd = cwd;
 		const sdk = await this.#loadSdk();
+		if (generation !== this.#generation) {
+			throw new FffUnavailableError("index initialization was superseded");
+		}
 		const init: InitOptions = {
 			basePath: cwd,
 			aiMode: true,
@@ -135,6 +138,10 @@ export class FinderHost {
 
 	destroy(): void {
 		this.#generation++;
+		this.#teardown();
+	}
+
+	#teardown(): void {
 		destroyQuietly(this.#finder);
 		this.#finder = null;
 		this.#cwd = null;

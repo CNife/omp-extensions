@@ -168,3 +168,54 @@ test("shutdown 期间的双等待者统一抛 FffUnavailableError，不重建索
 	strictEqual(host.current, null);
 	ok(created.every((finder) => finder.isDestroyed));
 });
+
+test("并发切换工作区时等待者共享新索引，不误报被取代", async () => {
+	const gate = Promise.withResolvers<{ ok: true; value: boolean }>();
+	const started = Promise.withResolvers<void>();
+	const finders: ReturnType<typeof fakeFinder>[] = [];
+	const { sdk, calls } = sdkWith(() => {
+		const finder =
+			finders.length === 0
+				? fakeFinder({
+						waitForScan: () => {
+							started.resolve();
+							return gate.promise;
+						},
+					})
+				: fakeFinder();
+		finders.push(finder);
+		return finder;
+	});
+	const host = new FinderHost({ config: testConfig(), loadSdk: async () => sdk });
+	const first = host.acquire("/work/a");
+	await started.promise;
+	const second = host.acquire("/work/b");
+	const third = host.acquire("/work/b");
+	gate.resolve({ ok: true, value: true });
+	await first;
+	const results = await Promise.all([second, third]);
+	strictEqual(results[0], finders[1]);
+	strictEqual(results[1], finders[1]);
+	strictEqual(calls.length, 2);
+	host.destroy();
+});
+
+test("SDK 加载期间 shutdown 不创建索引也不启动扫描", async () => {
+	const sdkGate = Promise.withResolvers<SdkModule>();
+	const sdkStarted = Promise.withResolvers<void>();
+	const { sdk, calls } = sdkWith(() => fakeFinder());
+	const host = new FinderHost({
+		config: testConfig(),
+		loadSdk: () => {
+			sdkStarted.resolve();
+			return sdkGate.promise;
+		},
+	});
+	const pending = host.acquire("/work");
+	await sdkStarted.promise;
+	host.destroy();
+	sdkGate.resolve(sdk);
+	await rejects(() => pending, /superseded/);
+	strictEqual(calls.length, 0);
+	strictEqual(host.current, null);
+});
