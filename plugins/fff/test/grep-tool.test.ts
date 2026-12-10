@@ -481,3 +481,28 @@ test("ffgrep 大 skip 跨页时不重复计算已跳过的半文件", async () =
 	const expected = Array.from({ length: total - 10000 }, (_, index) => `src/f${String(10000 + index).padStart(5, "0")}.ts`);
 	deepStrictEqual(seen, expected);
 });
+
+test("ffgrep 续页文件序号累计且提示中没有重复句点", async () => {
+	const cwd = workspace();
+	const files = [grepMatch("src/a.ts", 1, "beta"), grepMatch("src/b.ts", 1, "beta"), grepMatch("README.md", 1, "beta")];
+	const finder = fakeFinder({
+		grep(_query: string, options?: GrepOptions) {
+			const cursor = (options?.cursor as unknown as number | undefined) ?? 0;
+			const next = cursor + 1 < files.length ? ((cursor + 1) as unknown as GrepCursor) : null;
+			return { ok: true, value: grepResult([files[cursor]!], next) };
+		},
+	});
+	const { runtime } = runtimeWith(finder);
+	const { ctx } = contextWith(cwd);
+	const tool = createGrepTool(runtime);
+	const first = await tool.execute("t1", { pattern: "beta", limit: 1 }, undefined, undefined, ctx);
+	const firstText = textOf(first);
+	ok(firstText.includes("Showing files 1-1 of 3"), firstText);
+	ok(!firstText.includes(".."), firstText);
+	const token = /cursor="([^"]+)"/.exec(firstText)?.[1];
+	ok(token, firstText);
+	const second = await tool.execute("t2", { pattern: "beta", limit: 1, cursor: token }, undefined, undefined, ctx);
+	const secondText = textOf(second);
+	ok(secondText.includes("Showing files 2-2 of 3"), secondText);
+	ok(!secondText.includes(".."), secondText);
+});

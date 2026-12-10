@@ -42,10 +42,9 @@
 | frecency 库 | `<数据目录>/frecency` | `OMP_FFF_FRECENCY_DB` |
 | 查询历史库 | `<数据目录>/history` | `OMP_FFF_HISTORY_DB` |
 | 启用 | `true` | `OMP_FFF_ENABLE=1` / `OMP_FFF_DISABLE=1` |
-| 跟随软链 | `false` | `OMP_FFF_FOLLOW_SYMLINKS=1` |
 | 首次扫描超时 | `15000` ms | `OMP_FFF_SCAN_TIMEOUT_MS` |
 
-配置文件 `<agentDir>/fff/config.json` 支持 `enabled`、`frecencyDbPath`、`historyDbPath`、`followSymlinks`、`scanTimeoutMs`；环境变量优先于文件。数据库与 `~/.pi/agent/fff/`、fff.nvim 完全隔离。
+配置文件 `<agentDir>/fff/config.json` 支持 `enabled`、`frecencyDbPath`、`historyDbPath`、`scanTimeoutMs`；环境变量优先于文件。数据库与 `~/.pi/agent/fff/`、fff.nvim 完全隔离。
 
 ## 运维命令
 

@@ -145,3 +145,26 @@ test("health 只报告已存在的实例", async () => {
 	host.destroy();
 	strictEqual(host.health(), undefined);
 });
+
+test("shutdown 期间的双等待者统一抛 FffUnavailableError，不重建索引", async () => {
+	const gate = Promise.withResolvers<{ ok: true; value: boolean }>();
+	const started = Promise.withResolvers<void>();
+	const { sdk, calls, created } = sdkWith(() => {
+		started.resolve();
+		return fakeFinder({ waitForScan: () => gate.promise });
+	});
+	const host = new FinderHost({ config: testConfig(), loadSdk: async () => sdk });
+	const first = host.acquire("/work");
+	const second = host.acquire("/work");
+	await started.promise;
+	host.destroy();
+	gate.resolve({ ok: true, value: true });
+	const settled = await Promise.allSettled([first, second]);
+	for (const outcome of settled) {
+		ok(outcome.status === "rejected", JSON.stringify(outcome));
+		if (outcome.status === "rejected") ok(outcome.reason instanceof FffUnavailableError, String(outcome.reason));
+	}
+	strictEqual(calls.length, 1);
+	strictEqual(host.current, null);
+	ok(created.every((finder) => finder.isDestroyed));
+});

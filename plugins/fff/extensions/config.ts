@@ -9,7 +9,6 @@ export interface FffConfig {
 	dataDir: string;
 	frecencyDb: string;
 	historyDb: string;
-	followSymlinks: boolean;
 	scanTimeoutMs: number;
 }
 
@@ -17,7 +16,6 @@ export interface FffConfigFile {
 	enabled?: boolean;
 	frecencyDbPath?: string;
 	historyDbPath?: string;
-	followSymlinks?: boolean;
 	scanTimeoutMs?: number;
 }
 
@@ -57,7 +55,6 @@ export function parseConfigFile(text: string): FffConfigFile {
 	if (frecency !== undefined) config.frecencyDbPath = frecency;
 	const history = nonEmpty(source.historyDbPath);
 	if (history !== undefined) config.historyDbPath = history;
-	if (typeof source.followSymlinks === "boolean") config.followSymlinks = source.followSymlinks;
 	if (typeof source.scanTimeoutMs === "number" && Number.isFinite(source.scanTimeoutMs)) {
 		config.scanTimeoutMs = source.scanTimeoutMs;
 	}
@@ -94,8 +91,6 @@ export function resolveConfig(options: ResolveConfigOptions): FffConfig {
 	const historyDb = resolve(
 		nonEmpty(env.OMP_FFF_HISTORY_DB) ?? file.historyDbPath ?? join(dataDir, "history"),
 	);
-	const followSymlinks =
-		parseBoolean(env.OMP_FFF_FOLLOW_SYMLINKS) ?? file.followSymlinks ?? false;
 
 	const envTimeout = Number(env.OMP_FFF_SCAN_TIMEOUT_MS);
 	const scanTimeoutMs = clampTimeout(
@@ -107,7 +102,6 @@ export function resolveConfig(options: ResolveConfigOptions): FffConfig {
 		dataDir,
 		frecencyDb,
 		historyDb,
-		followSymlinks,
 		scanTimeoutMs,
 	};
 }

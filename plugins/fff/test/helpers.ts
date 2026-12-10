@@ -13,7 +13,6 @@ export function testConfig(overrides: Partial<FffConfig> = {}): FffConfig {
 		dataDir: "/tmp/fff-test",
 		frecencyDb: "/tmp/fff-test/frecency",
 		historyDb: "/tmp/fff-test/history",
-		followSymlinks: false,
 		scanTimeoutMs: 1000,
 		...overrides,
 	};

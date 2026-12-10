@@ -52,11 +52,15 @@ export class FinderHost {
 
 	async acquire(cwd: string): Promise<FileFinderApi> {
 		const ready = this.current;
+		const generation = this.#generation;
 		if (ready !== null && this.#cwd === cwd) return ready;
 		while (this.#pending !== null) {
 			try {
 				await this.#pending;
 			} catch {}
+			if (generation !== this.#generation) {
+				throw new FffUnavailableError("index initialization was superseded");
+			}
 			const settled = this.current;
 			if (settled !== null && this.#cwd === cwd) return settled;
 		}
@@ -81,7 +85,6 @@ export class FinderHost {
 			aiMode: true,
 			frecencyDbPath: this.#config.frecencyDb,
 			historyDbPath: this.#config.historyDb,
-			followSymlinks: this.#config.followSymlinks,
 			enableFsRootScanning: false,
 			enableHomeDirScanning: false,
 		};

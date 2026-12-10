@@ -16,7 +16,6 @@ test("默认值：数据落在 <agentDir>/fff 下", () => {
 	strictEqual(config.dataDir, join(dir, "fff"));
 	strictEqual(config.frecencyDb, join(dir, "fff", "frecency"));
 	strictEqual(config.historyDb, join(dir, "fff", "history"));
-	strictEqual(config.followSymlinks, false);
 	strictEqual(config.scanTimeoutMs, 15_000);
 });
 
@@ -29,7 +28,6 @@ test("配置文件覆盖数据库路径与开关", () => {
 			enabled: false,
 			frecencyDbPath: "/custom/frecency",
 			historyDbPath: "/custom/history",
-			followSymlinks: true,
 			scanTimeoutMs: 2000,
 		}),
 	);
@@ -37,7 +35,6 @@ test("配置文件覆盖数据库路径与开关", () => {
 	strictEqual(config.enabled, false);
 	strictEqual(config.frecencyDb, "/custom/frecency");
 	strictEqual(config.historyDb, "/custom/history");
-	strictEqual(config.followSymlinks, true);
 	strictEqual(config.scanTimeoutMs, 2000);
 });
 
@@ -51,14 +48,12 @@ test("环境变量优先于配置文件", () => {
 			OMP_FFF_ENABLE: "1",
 			OMP_FFF_DATA_DIR: "/env/data",
 			OMP_FFF_HISTORY_DB: "/env/history",
-			OMP_FFF_FOLLOW_SYMLINKS: "1",
 		},
 	});
 	strictEqual(config.enabled, true);
 	strictEqual(config.dataDir, "/env/data");
 	strictEqual(config.frecencyDb, "/file/frecency");
 	strictEqual(config.historyDb, "/env/history");
-	strictEqual(config.followSymlinks, true);
 });
 
 test("OMP_FFF_DISABLE 优先于 OMP_FFF_ENABLE", () => {
@@ -77,6 +72,5 @@ test("解析配置文件：容忍坏 JSON 与未知字段", () => {
 	deepStrictEqual(parseConfigFile(JSON.stringify({ unknown: true, enabled: "yes" })), {});
 	deepStrictEqual(parseConfigFile(JSON.stringify({ enabled: true, followSymlinks: false })), {
 		enabled: true,
-		followSymlinks: false,
 	});
 });

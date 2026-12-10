@@ -260,3 +260,16 @@ test("fffind 输出保留 FFF 排序而不是按目录重排", async () => {
 	ok(positions.every((position) => position >= 0), text);
 	deepStrictEqual(positions, [...positions].sort((left, right) => left - right));
 });
+
+test("fffind 根目录文件跟在子目录之后时有显式根标题", async () => {
+	const cwd = workspace();
+	const { finder } = recordingFinder([fileItem("src/a.ts"), fileItem("README.md")]);
+	const { runtime } = runtimeWith(finder);
+	const { ctx } = contextWith(cwd);
+	const text = textOf(await createGlobTool(runtime).execute("t1", { pattern: "**/*" }, undefined, undefined, ctx));
+	const rootMarker = text.indexOf("# ./");
+	ok(rootMarker >= 0, text);
+	ok(text.indexOf("# src/") < rootMarker, text);
+	ok(text.indexOf("README.md") > rootMarker, text);
+	ok(!text.slice(text.indexOf("# src/"), rootMarker).includes("README.md"), text);
+});
