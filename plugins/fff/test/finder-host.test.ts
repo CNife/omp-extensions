@@ -37,6 +37,7 @@ test("cwd 变化时销毁旧实例并重建，使用隔离的数据库路径", a
 	await host.acquire("/work/one");
 	await host.acquire("/work/two");
 	strictEqual(calls.length, 2);
+	await new Promise((resolve) => setTimeout(resolve, 0));
 	strictEqual(created[0]!.isDestroyed, true);
 	const options = calls[1] as Record<string, unknown>;
 	strictEqual(options.basePath, "/work/two");
@@ -198,6 +199,44 @@ test("并发切换工作区时等待者共享新索引，不误报被取代", as
 	strictEqual(results[1], finders[1]);
 	strictEqual(calls.length, 2);
 	host.destroy();
+});
+
+test("并发切换工作区时已被取得的索引在调用方用完前不被销毁", async () => {
+	const gate = Promise.withResolvers<{ ok: true; value: boolean }>();
+	const started = Promise.withResolvers<void>();
+	const finders: ReturnType<typeof fakeFinder>[] = [];
+	const { sdk } = sdkWith(() => {
+		const finder =
+			finders.length === 0
+				? fakeFinder({
+						waitForScan: () => {
+							started.resolve();
+							return gate.promise;
+						},
+					})
+				: fakeFinder();
+		finders.push(finder);
+		return finder;
+	});
+	const host = new FinderHost({ config: testConfig(), loadSdk: async () => sdk });
+	const first = host.acquire("/work/a");
+	await started.promise;
+	const used: boolean[] = [];
+	const observe = (finder: ReturnType<typeof fakeFinder>) => {
+		used.push(finder.isDestroyed);
+		return finder;
+	};
+	const second = host.acquire("/work/b").then(observe);
+	const third = host.acquire("/work/b").then(observe);
+	const fourth = host.acquire("/work/c");
+	gate.resolve({ ok: true, value: true });
+	await Promise.all([first, second, third, fourth]);
+	deepStrictEqual(used, [false, false]);
+	await new Promise((resolve) => setTimeout(resolve, 0));
+	strictEqual(finders[1]!.isDestroyed, true);
+	strictEqual(finders[2]!.isDestroyed, false);
+	host.destroy();
+	strictEqual(finders[2]!.isDestroyed, true);
 });
 
 test("SDK 加载期间 shutdown 不创建索引也不启动扫描", async () => {

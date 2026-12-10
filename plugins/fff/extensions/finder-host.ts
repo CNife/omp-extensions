@@ -31,6 +31,8 @@ export class FinderHost {
 	#pending: Promise<FileFinderApi> | null = null;
 	#error: string | undefined;
 	#generation = 0;
+	#retired: FileFinderApi[] = [];
+	#retireTimer: ReturnType<typeof setTimeout> | null = null;
 
 	constructor(options: FinderHostOptions) {
 		this.#config = options.config;
@@ -138,13 +140,39 @@ export class FinderHost {
 
 	destroy(): void {
 		this.#generation++;
-		this.#teardown();
+		if (this.#retireTimer !== null) {
+			clearTimeout(this.#retireTimer);
+			this.#retireTimer = null;
+		}
+		this.#collect(this.#finder);
+		this.#finder = null;
+		this.#cwd = null;
+		this.#disposeRetired();
 	}
 
 	#teardown(): void {
-		destroyQuietly(this.#finder);
+		this.#retire(this.#finder);
 		this.#finder = null;
 		this.#cwd = null;
+	}
+
+	#collect(finder: FileFinderApi | null): void {
+		if (finder !== null && !finder.isDestroyed) this.#retired.push(finder);
+	}
+
+	#retire(finder: FileFinderApi | null): void {
+		this.#collect(finder);
+		if (this.#retired.length === 0 || this.#retireTimer !== null) return;
+		this.#retireTimer = setTimeout(() => {
+			this.#retireTimer = null;
+			this.#disposeRetired();
+		}, 0);
+	}
+
+	#disposeRetired(): void {
+		const retired = this.#retired;
+		this.#retired = [];
+		for (const finder of retired) destroyQuietly(finder);
 	}
 
 	reset(): void {
