@@ -116,6 +116,7 @@ export function formatGroupedPaths(paths: readonly string[], annotate?: (path: s
 		}
 		const chunks = chunkDirs(dirsOf(path), metadata);
 		lines.push(...planHeaders(chunks, previous));
+		if (chunks.length === 0 && previous.length > 0) lines.push("# ./");
 		previous = chunks;
 		if (path.isDir) continue;
 		const name = path.segments[path.segments.length - 1]!;

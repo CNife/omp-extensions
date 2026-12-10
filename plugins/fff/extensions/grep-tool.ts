@@ -45,6 +45,7 @@ interface GrepCursorPayload {
 	perFile: number;
 	context: number;
 	skip: number;
+	shown: number;
 	skipPath: string | null;
 	target: string | null;
 	pending: MatchGroup[];
@@ -212,15 +213,17 @@ export function createGrepTool(runtime: FffRuntime): ToolDefinition {
 							: skipPath
 					: null;
 			const more = pending.length > 0 || next !== null;
+			const shown = stored === undefined ? skip : stored.shown;
 			const notices: string[] = [];
 			if (regexFallbackError !== undefined) {
 				notices.push(`Invalid regex (${regexFallbackError}); matched literally instead.`);
 			}
 			if (more) {
 				if (window.length > 0) {
-					const total = next === null ? `${offset + groups.length}` : `${offset + groups.length}+`;
-					const nextHint = stored === undefined ? ` Use skip=${offset + window.length} for the next page.` : "";
-					notices.push(`Showing files ${offset + 1}-${offset + window.length} of ${total}.${nextHint}`);
+					const count = shown + window.length + pending.length;
+					const total = next === null ? `${count}` : `${count}+`;
+					const nextHint = stored === undefined ? ` Use skip=${shown + window.length} for the next page.` : "";
+					notices.push(`Showing files ${shown + 1}-${shown + window.length} of ${total}${nextHint}`);
 				}
 				const token = runtime.cursors.store(scope, {
 					query: effectiveQuery,
@@ -229,6 +232,7 @@ export function createGrepTool(runtime: FffRuntime): ToolDefinition {
 					perFile: effectivePerFile,
 					context: contextLines,
 					skip: remainingSkip,
+					shown: shown + window.length,
 					skipPath: nextSkipPath,
 					target,
 					pending: pending.map(([path, matches]) => [path, [...matches]] as MatchGroup),
@@ -246,7 +250,7 @@ export function createGrepTool(runtime: FffRuntime): ToolDefinition {
 							? unindexedMessage("grep", target)
 							: "No matches found"
 					: formatGrepMatches(window.map(([path, matches]) => ({ path, matches })));
-			const text = notices.length === 0 ? body : `${body}\n\n[${notices.join(". ")}]`;
+			const text = notices.length === 0 ? body : `${body}\n\n[${notices.join(" ")}]`;
 			return {
 				content: [{ type: "text", text }],
 				details: {

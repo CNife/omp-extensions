@@ -9,7 +9,7 @@
 | 工具 | loadMode | approval | 说明 |
 | --- | --- | --- | --- |
 | `ffgrep` | `essential` | `read` | 普通文件内容搜索：`pattern`、`path`、`case`、`gitignore`、`skip`；额外 `exclude`、`context`、`limit`、`cursor`。按文件分组，行格式为 `# dir/`、`## file`、`*line\|text`，文件头带 `[modified in git]` / frecency 标注；分组顺序保持 FFF 排序，同一目录可能被拆成多段标题，根目录文件不进目录分组。`skip` 与 `cursor` 都按文件推进，跨页续读不重复也不漏掉文件。|
-| `fffind` | `essential` | `read` | 普通文件查找：`pattern`、`path`、`hidden`、`gitignore`、`limit`、`cursor`；通配符走 FFF glob，裸名字走 FFF 模糊查找。结果按 frecency / git 排序，路径树标题同样按需重复，根目录文件直接列名字。|
+| `fffind` | `essential` | `read` | 普通文件查找：`pattern`、`path`、`hidden`、`gitignore`、`limit`、`cursor`；通配符走 FFF glob，裸名字走 FFF 模糊查找。结果按 frecency / git 排序，路径树标题同样按需重复；根目录文件默认直接列名字，排在目录分组之后时先插一行 `# ./` 标题。|
 
 两个工具与内置 `grep` / `glob` 并存，模型可以自行选择；插件不再注册 `grep` / `glob` 这两个名字。
 
@@ -42,10 +42,11 @@
 | frecency 库 | `<数据目录>/frecency` | `OMP_FFF_FRECENCY_DB` |
 | 查询历史库 | `<数据目录>/history` | `OMP_FFF_HISTORY_DB` |
 | 启用 | `true` | `OMP_FFF_ENABLE=1` / `OMP_FFF_DISABLE=1` |
-| 跟随软链 | `false` | `OMP_FFF_FOLLOW_SYMLINKS=1` |
 | 首次扫描超时 | `15000` ms | `OMP_FFF_SCAN_TIMEOUT_MS` |
 
-配置文件 `<agentDir>/fff/config.json` 支持 `enabled`、`frecencyDbPath`、`historyDbPath`、`followSymlinks`、`scanTimeoutMs`；环境变量优先于文件。数据库与 `~/.pi/agent/fff/`、fff.nvim 完全隔离。
+配置文件 `<agentDir>/fff/config.json` 支持 `enabled`、`frecencyDbPath`、`historyDbPath`、`scanTimeoutMs`；环境变量优先于文件。数据库与 `~/.pi/agent/fff/`、fff.nvim 完全隔离。
+
+索引不跟随目录软链。旧版的 `followSymlinks` 配置项与 `OMP_FFF_FOLLOW_SYMLINKS` 已移除，残留字段与环境变量会被忽略（理由见 [ADR 0016](../../docs/adr/0016-fff-remove-follow-symlinks.md)）。
 
 ## 运维命令
 
@@ -54,7 +55,7 @@
 
 ## 生命周期
 
-按工具调用的 `ctx.cwd` 延迟建索引，同一 cwd 复用 `FileFinder`（并发调用共享同一个 in-flight 初始化，扫描完成后才对外发布）；cwd 变化时销毁旧实例再建；`session_shutdown` 释放原生实例并清空 cursor。cwd 为 `/` 或 `$HOME` 时从不建索引。cursor 绑定工具与 cwd，跨工作区或跨工具使用会按未知 cursor 拒绝。
+按工具调用的 `ctx.cwd` 延迟建索引，同一 cwd 复用 `FileFinder`（并发调用共享同一个 in-flight 初始化，扫描完成后才对外发布）；cwd 变化时重建索引，旧实例延后到下一个宏任务释放，让同一轮里已取得它的调用先跑完，等待旧初始化的并发调用改为共享新初始化；初始化期间宿主关闭时，SDK 尚未加载完成则直接返回索引不可用、不再建索引或启动扫描，扫描已启动则等扫描结束或超时后丢弃该实例并返回索引不可用；`session_shutdown` 释放原生实例（含待释放的旧实例）并清空 cursor。cwd 为 `/` 或 `$HOME` 时从不建索引。cursor 绑定工具与 cwd，跨工作区或跨工具使用会按未知 cursor 拒绝。
 
 ## 依赖
 
