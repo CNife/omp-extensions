@@ -37,6 +37,22 @@ done
 [ -n "$expect" ] || usage
 [ -n "$cwd" ] && [ -d "$cwd" ] || usage
 
+root="$(git -C "$(dirname "$0")" rev-parse --show-toplevel 2>/dev/null || true)"
+if [ -z "$root" ]; then
+	root="$(cd "$(dirname "$0")/../../../.." && pwd)"
+fi
+omp_bin=""
+if command -v bun >/dev/null 2>&1; then
+	omp_bin="$(bun -e 'import { delimiter, resolve } from "node:path"; const shim = resolve(process.argv[1], "node_modules", ".bin"); const clean = (process.env.PATH ?? "").split(delimiter).filter((d) => d !== "" && resolve(d) !== shim).join(delimiter); console.log(Bun.which("omp", { PATH: clean }) ?? "");' "$root" 2>/dev/null || true)"
+else
+	clean_path="$(printf '%s' "$PATH" | tr ':' '\n' | sed 's:/*$::' | grep -Fxv "$root/node_modules/.bin" | paste -sd ':' - || true)"
+	omp_bin="$(PATH="$clean_path" command -v omp 2>/dev/null || true)"
+fi
+if [ -z "$omp_bin" ]; then
+	printf 'omp not found on PATH (excluding node_modules/.bin)\n' >&2
+	exit 1
+fi
+
 if [ -z "$artifacts" ]; then
 	artifacts="/tmp/verify-omp-extensions/$(date +%Y%m%dT%H%M%S)"
 fi
@@ -61,9 +77,9 @@ cleanup() {
 	tmux -L "$socket" kill-server >/dev/null 2>&1 || true
 	rm -f "${TMUX_TMPDIR:-/tmp}/tmux-$(id -u)/$socket" 2>/dev/null || true
 }
-trap cleanup EXIT
+trap cleanup EXIT INT TERM
 
-launch="cd $(printf '%q' "$cwd") && env HOME=$(printf '%q' "$home") PI_CODING_AGENT_DIR=$(printf '%q' "$home/.omp/agent") omp --no-session --no-extensions -e $(printf '%q' "$entry_abs")"
+launch="cd $(printf '%q' "$cwd") && env HOME=$(printf '%q' "$home") PI_CODING_AGENT_DIR=$(printf '%q' "$home/.omp/agent") $(printf '%q' "$omp_bin") --no-session --no-extensions -e $(printf '%q' "$entry_abs")"
 tmux -L "$socket" -f /dev/null new-session -d -s "$session" -x 120 -y 40 "$launch" || {
 	printf 'tmux failed to start the session\n' >&2
 	exit 1
