@@ -23,6 +23,25 @@ interface LoadResult {
   reason?: string;
 }
 
+interface RpcFrame {
+  type?: string;
+  commands?: { name?: string }[];
+}
+
+function parseFrames(stdout: string): RpcFrame[] {
+  const frames: RpcFrame[] = [];
+  for (const line of stdout.split("\n")) {
+    if (line.trim() === "") continue;
+    try {
+      const frame = JSON.parse(line) as RpcFrame;
+      if (frame !== null && typeof frame === "object") frames.push(frame);
+    } catch {
+      continue;
+    }
+  }
+  return frames;
+}
+
 async function smokeEntry(omp: string, entryPath: string): Promise<LoadResult> {
   const proc = Bun.spawn([omp, "--no-extensions", "-e", entryPath, "--mode", "rpc", "--no-ui"], {
     cwd: ROOT,
@@ -38,15 +57,23 @@ async function smokeEntry(omp: string, entryPath: string): Promise<LoadResult> {
   ]).finally(() => clearTimeout(timer));
 
   if (exitCode !== 0) return { ok: false, reason: `omp 退出码 ${exitCode}` };
-  if (!stdout.includes('"type":"ready"')) return { ok: false, reason: "stdout 没有 rpc ready" };
+  const frames = parseFrames(stdout);
+  if (!frames.some((frame) => frame.type === "ready")) return { ok: false, reason: "stdout 没有 rpc ready" };
   if (stderr.includes(LOAD_FAILURE)) {
     return { ok: false, reason: stderr.split("\n").find((line) => line.includes(LOAD_FAILURE)) ?? LOAD_FAILURE };
   }
 
+  const available = new Set<string>();
+  for (const frame of frames) {
+    if (frame.type !== "available_commands_update") continue;
+    for (const command of frame.commands ?? []) {
+      if (typeof command.name === "string") available.add(command.name);
+    }
+  }
   const source = readFileSync(entryPath, "utf8");
-  const missing = [...source.matchAll(/registerCommand\(\s*"([^"]+)"/g)]
+  const missing = [...source.matchAll(/registerCommand\(\s*["']([^"']+)["']/g)]
     .map((match) => match[1])
-    .filter((command) => !stdout.includes(`"name":"${command}"`));
+    .filter((command) => !available.has(command));
   if (missing.length > 0) {
     return { ok: false, reason: `命令未注册：${missing.join(", ")}` };
   }
