@@ -22,8 +22,7 @@ Skills injection lets a user choose which skills are exposed to the model via om
 
 Preconditions:
 
-- doctor reports `DOCTOR OK` and host `omp --version` is `>= 19.4.3`.
-- `ARTIFACTS=/tmp/verify-omp-extensions/$RUN_ID`; `CWD=$ARTIFACTS/cwd` exists.
+- Host `omp --version` is `>= 19.4.3`; `CWD=$ARTIFACTS/cwd` exists.
 - Fresh `$ARTIFACTS/home` with no existing `cnife-skills-injection.json`.
 
 - **Drive menu, filter, and startup summary in one session.** Run

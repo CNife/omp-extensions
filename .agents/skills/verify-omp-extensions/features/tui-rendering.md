@@ -18,8 +18,7 @@ TUI rendering lets a user see extension output in the real terminal: startup not
 
 Preconditions:
 
-- doctor reports `DOCTOR OK` (including `tmux` present) and host `omp --version` is `>= 19.4.3`.
-- `ARTIFACTS=/tmp/verify-omp-extensions/$RUN_ID`; `CWD=$ARTIFACTS/cwd` exists.
+- Host `omp --version` is `>= 19.4.3`; `CWD=$ARTIFACTS/cwd` exists.
 - Fresh `$ARTIFACTS/home` with no existing `cnife-skills-injection.json`.
 
 - **Startup notification.** Run

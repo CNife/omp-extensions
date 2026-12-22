@@ -1,45 +1,33 @@
 # Marketplace contract
 
-The marketplace contract is what makes install, upgrade, and host-API compatibility work: every plugin is registered, both manifests carry the same version, every skill has valid frontmatter and resolvable `skill://` links, optional host APIs are guarded, and payload changes bump versions.
+安装、升级与宿主 API 兼容性由 `scripts/check.ts` 机械校验，`bun run check` 把它与测试、类型检查一起运行。错误信息直接给出缺口路径与修法。
 
 ## Sub-features
 
-- `marketplace-register` requires every `plugins/<name>` with a `package.json` to be listed (and warns on residual directories without `package.json`).
-- `marketplace-version` requires `package.json` and `marketplace.json` versions to match.
-- `marketplace-skill` validates `SKILL.md` frontmatter name and description.
-- `marketplace-links` validates `skill://<self>/...` references.
-- `marketplace-host-api` blocks unguarded calls to optional host APIs (`ctx.ui.select` requires a `typeof` guard).
-- `marketplace-host-version` compares PATH `omp` (excluding `node_modules/.bin`) against root `devDependencies["@oh-my-pi/pi-coding-agent"]` and emits a non-blocking warning on mismatch.
-- `marketplace-comments` enforces the ratchet-down-only comment budget (`scripts/comment-budget.json`).
-- `marketplace-bump` requires a payload change to strictly increase both versions (`--staged` or `--base <ref>`).
-- `marketplace-gates` runs `bun test`, `tsc --noEmit`, and `scripts/check.ts` together via `bun run check`.
-
-## How to get to it (user POV)
-
-- A user runs `/marketplace install <name>@omp-extensions` and later `omp plugin upgrade`.
-- A stale or mismatched manifest makes install miss the plugin or upgrade miss the update.
-- Missing host API guards crash older omp hosts at runtime instead of showing a friendly message.
+- `marketplace-register` / `marketplace-version` / `marketplace-structure` — 清单条目、目录与包名、两处版本一致、插件 README 与扩展/技能入口存在性。
+- `marketplace-skill` / `marketplace-links` — 技能 frontmatter（name/description）与仓库 Markdown 中的 `skill://` 引用解析。
+- `marketplace-doc-links` — 仓库 Markdown 相对链接无死链（忽略代码块）。
+- `marketplace-host-api` / `marketplace-host-version` — 可选宿主 API 能力守卫与 PATH `omp` 版本告警。
+- `marketplace-comments` / `marketplace-bump` / `marketplace-gates` — 注释预算只降不升、载荷变更递增版本、`bun run check` 组合门禁。
 
 ## Driving it with bun check
 
 Preconditions:
 
-- `bun install` finished and doctor reports `DOCTOR OK`.
-- Run from the repo root; `ARTIFACTS=/tmp/verify-omp-extensions/$RUN_ID`.
+- `bun install` 完成且 doctor 输出 `DOCTOR OK`。
+- 在仓库根目录运行；`ARTIFACTS=/tmp/verify-omp-extensions/$RUN_ID`。
 
-- **Mechanical checks.** Run `bun scripts/check.ts 2>&1 | tee "$ARTIFACTS/check.log"`. Exit code `0`, and the last line matches `^机械检查通过(（[0-9]+ 条警告）)?。$` (when PATH `omp` differs from root `devDependencies`, a `警告: PATH 上的 omp 是 ...` line is printed and the summary reports the warning count without failing).
-- **Staged & base bump rules.** Run `bun scripts/check.ts --staged 2>&1 | tee "$ARTIFACTS/check-staged.log"` and `bun scripts/check.ts --base origin/main 2>&1 | tee "$ARTIFACTS/check-base.log"`. Each compares payload changes against `HEAD` or the given git ref and fails if a plugin's payload changed without a strictly increased version (`--staged` and `--base` are mutually exclusive).
-- **Full gate.** Run `bun run check 2>&1 | tee "$ARTIFACTS/full-check.log"`. Runs `bun test`, `tsc --noEmit`, and `bun scripts/check.ts`; exit code `0`.
-- **Version equality (read-back).** Run
-  `jq -r '.plugins[] | "\(.name) \(.version)"' .omp-plugin/marketplace.json | while read -r name ver; do pkg_ver=$(jq -r '.version' "plugins/$name/package.json"); printf '%s marketplace=%s package=%s\n' "$name" "$ver" "$pkg_ver"; [ "$ver" = "$pkg_ver" ] || exit 1; done | tee "$ARTIFACTS/versions.log"`.
-  Exit code `0`; every plugin's `marketplace.json` and `package.json` versions match.
-- **Proof.** Keep `check.log`, `check-staged.log`, `check-base.log`, `full-check.log`, and `versions.log`.
+- **Mechanical checks.** Run `bun scripts/check.ts 2>&1 | tee "$ARTIFACTS/check.log"`. Exit code `0`，最后一行匹配 `^机械检查通过(（[0-9]+ 条警告）)?。$`。
+- **Staged & base bump rules.** Run `bun scripts/check.ts --staged 2>&1 | tee "$ARTIFACTS/check-staged.log"` 与 `bun scripts/check.ts --base origin/main 2>&1 | tee "$ARTIFACTS/check-base.log"`；两者互斥，分别按暂存内容与 git base 比对载荷版本递增。
+- **Full gate.** Run `bun run check 2>&1 | tee "$ARTIFACTS/full-check.log"`. 跑 `bun test`、`tsc --noEmit`、`bun scripts/check.ts`，exit code `0`。
+- **Guard self-tests.** Run `bun test scripts/check.test.ts scripts/smoke.test.ts`；exit code `0` 覆盖正向夹具与每个新守卫的失败路径。
+- **Proof.** Keep `check.log`, `check-staged.log`, `check-base.log`, `full-check.log`.
 
 ## Gotchas
 
-- `bun scripts/check.ts` exits `0` with `机械检查通过（N 条警告）。` when warnings (such as host `omp` version mismatch with `devDependencies`, or a residual `plugins/<dir>` without `package.json`) are present; do not assert exact `机械检查通过。` without allowing the warning suffix.
-- `bun scripts/check.ts` alone does not prove a payload change bumped the version; that requires `--staged` (run by `.githooks/pre-commit`) or `--base <ref>` (run by CI against `origin/<base_ref>`).
-- Version equality passes when both stay unchanged; bump both on any payload change.
-- A new plugin directory with `package.json` but no `marketplace.json` entry fails as unregistered; a directory without `package.json` prints a warning.
-- The comment budget is ratchet-down-only (`scripts/comment-budget.json` is currently `{"budgets": {}}`, i.e., `0` allowed comments per `.ts` file under `plugins/*/extensions|test` and `scripts/`, excluding `node_modules` and `fixtures`); `COMMENT_BUDGET_UPDATE=1` only lowers budgets and never raises them.
-- Never use `omp plugin link` or `omp plugin install <local path>` to "fix" a manifest; it replaces the installed copy with a link and hides packaging issues.
+- 有警告（host `omp` 版本不一致、残留插件目录）时 `bun scripts/check.ts` 仍退出 `0`，summary 带 `（N 条警告）`；不要断言精确的无警告文本。
+- 单独的 `bun scripts/check.ts` 不证明载荷版本递增；需要 `--staged`（pre-commit）或 `--base <ref>`（CI）。
+- 两处版本相等在双方都未变时同样通过；任何载荷变更都要同步递增。
+- 新插件目录有 `package.json` 却未注册会失败；无 `package.json` 的残留目录只告警。
+- 注释预算只降不升，默认每个 `.ts` 允许 0 行注释；`COMMENT_BUDGET_UPDATE=1` 只会收紧预算。
+- 不使用 `omp plugin link` 或 `omp plugin install <local path>` 修复清单：那会把安装副本换成工作树链接。

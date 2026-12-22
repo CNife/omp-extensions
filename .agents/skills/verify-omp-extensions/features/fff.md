@@ -24,8 +24,6 @@
 
 Preconditions:
 
-- `bun install` finished and doctor reports `DOCTOR OK`.
-- `ARTIFACTS=/tmp/verify-omp-extensions/$RUN_ID`.
 - Create an isolated fixture git repo:
   `REPO="$ARTIFACTS/fff-repo"; mkdir -p "$REPO/src"; printf 'export const targetToken = "beta_signal";\n' > "$REPO/src/alpha.ts"; printf '# Guide\n' > "$REPO/README.md"; git -C "$REPO" init -q`.
 
