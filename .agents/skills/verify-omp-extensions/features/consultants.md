@@ -20,8 +20,6 @@ Consultants lets a user choose which models form the advisory panel; the members
 
 Preconditions:
 
-- doctor reports `DOCTOR OK`.
-- `ARTIFACTS=/tmp/verify-omp-extensions/$RUN_ID`.
 - Fresh `$ARTIFACTS/home` with no existing `cnife-ask-consultants.json` so `DEFAULT_MEMBERS` (3 models) is loaded and `fake/fake-model` starts unselected.
 - The helper's fake provider is the only registered model, so the menu is deterministic.
 

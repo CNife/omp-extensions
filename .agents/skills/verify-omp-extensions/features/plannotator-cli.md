@@ -21,8 +21,6 @@
 
 Preconditions:
 
-- `bun install` finished and doctor reports `DOCTOR OK`.
-- `ARTIFACTS=/tmp/verify-omp-extensions/$RUN_ID`.
 - Prepare the fixture stub binary so tests do not open a browser:
   `STUB_BIN="$ARTIFACTS/stub-bin"; mkdir -p "$STUB_BIN"; cp plugins/plannotator-cli/test/fixtures/plannotator "$STUB_BIN/plannotator"; chmod +x "$STUB_BIN/plannotator"; printf '# Demo\n' > "$ARTIFACTS/demo.md"`.
 
