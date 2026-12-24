@@ -35,7 +35,7 @@ description: 用真实 omp 驱动本仓的插件扩展：加载每个扩展入�
 
 - 证据目录：RPC 的 `frames.jsonl`、`requests.jsonl`、`stderr.log`、`summary.json`（`selects`、`notifications`、`toolResults`、`promptResults`），TUI 的 `ready.txt`、`after.txt`，以及隔离 HOME 的配置与索引数据。
 - 同时记录用户动作（`prompt` / 工具调用 / 选中项）和结果状态（`promptResult`、`notifications`、`toolResults`、配置 JSON、`requests.jsonl`、smoke/check 汇总），不只截最终画面。
-- 断言副作用：`inject-skills` 写 `cnife-skills-injection.json` 并在后续 `requests.jsonl` 中移除隐藏技能；`/consultants` 写 `cnife-ask-consultants.json`；`fff` 在隔离 `<agentDir>/fff/` 建索引数据库。
+- 断言副作用：`inject-skills` 写 `cnife-skills-injection.json` 并在后续 `requests.jsonl` 中移除隐藏技能；`/consultants` 写 `cnife-ask-consultants.json`。
 - 不可达路径写明命令与缺失前置条件；清理后证据保留原位。
 
 ## Cleanup
@@ -46,4 +46,4 @@ description: 用真实 omp 驱动本仓的插件扩展：加载每个扩展入�
 ## Helpers 与 Features
 
 - `helpers/doctor.sh`、`helpers/drive-rpc.ts`、`helpers/drive-tui.sh`。
-- `features/README.md` — 验证地图；`features/extension-load.md`、`inject-skills.md`、`consultants.md`、`fff.md`、`plannotator-cli.md`、`marketplace-contract.md`、`tui-rendering.md` — 各功能驱动配方与 Gotchas。
+- `features/README.md` — 验证地图；`features/extension-load.md`、`inject-skills.md`、`consultants.md`、`plannotator-cli.md`、`marketplace-contract.md`、`tui-rendering.md` — 各功能驱动配方与 Gotchas。

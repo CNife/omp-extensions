@@ -1,4 +1,5 @@
 import { afterEach, expect, test } from "bun:test";
+import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -122,4 +123,22 @@ test("相对文档死链报错且忽略代码块", () => {
   const result = runChecks(root);
   expect(result.errors.some((error) => error.includes("docs/missing.md"))).toBe(true);
   expect(result.errors.some((error) => error.includes("docs/also-missing.md"))).toBe(false);
+});
+
+test("插件退役删除后不再要求递增 version", () => {
+  const root = fixture();
+  const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith("GIT_")));
+  const git = (...args: string[]) => execFileSync("git", ["-C", root, ...args], { stdio: "ignore", env });
+  git("init", "-q");
+  git("add", "-A");
+  git("-c", "core.hooksPath=/dev/null", "-c", "user.email=test@example.com", "-c", "user.name=test", "-c", "commit.gpgsign=false", "commit", "-qm", "base");
+  writeFileSync(join(root, "AGENTS.md"), "# AGENTS\n");
+  updateJson(join(root, ".omp-plugin/marketplace.json"), (value) => {
+    value.plugins = [];
+  });
+  rmSync(join(root, "plugins/demo"), { recursive: true, force: true });
+  git("add", "-A");
+  git("-c", "core.hooksPath=/dev/null", "-c", "user.email=test@example.com", "-c", "user.name=test", "-c", "commit.gpgsign=false", "commit", "-qm", "retire");
+  const result = runChecks(root, { base: "HEAD~1" });
+  expect(result.errors).toEqual([]);
 });

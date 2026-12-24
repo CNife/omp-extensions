@@ -26,7 +26,8 @@ export interface CheckResult {
 }
 
 function git(root: string, args: string[]): string {
-  return execFileSync("git", args, { cwd: root, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
+  const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith("GIT_")));
+  return execFileSync("git", args, { cwd: root, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], env });
 }
 
 function readJson<T>(path: string): T {
@@ -360,9 +361,9 @@ function checkVersions(root: string, base: string, staged: boolean, errors: stri
     .filter((line) => line !== "");
 
   const manifestPathOf = (name: string) => `plugins/${name}/package.json`;
-  const versionAt = (ref: string): string | undefined => {
+  const manifestAt = (ref: string, path: string): string | undefined => {
     try {
-      return git(root, ["show", ref]).match(/"version"[ \t]*:[ \t]*"([^"]+)"/)?.[1];
+      return git(root, ["show", `${ref}:${path}`]);
     } catch {
       return undefined;
     }
@@ -377,11 +378,16 @@ function checkVersions(root: string, base: string, staged: boolean, errors: stri
   };
 
   for (const name of new Set(changed.map((path) => path.split("/")[1]))) {
-    const baseVersion = versionAt(`${staged ? "HEAD" : base}:${manifestPathOf(name)}`);
+    const manifestPath = manifestPathOf(name);
+    const baseVersion = manifestAt(staged ? "HEAD" : base, manifestPath)?.match(/"version"[ \t]*:[ \t]*"([^"]+)"/)?.[1];
     if (baseVersion === undefined) continue;
-    const headVersion = staged
-      ? versionAt(`:${manifestPathOf(name)}`)
-      : readJson<{ version?: string }>(join(root, manifestPathOf(name))).version;
+    const headManifest = staged
+      ? manifestAt("", manifestPath)
+      : existsSync(join(root, manifestPath))
+        ? readFileSync(join(root, manifestPath), "utf8")
+        : undefined;
+    if (headManifest === undefined) continue;
+    const headVersion = headManifest.match(/"version"[ \t]*:[ \t]*"([^"]+)"/)?.[1];
     if (headVersion === undefined) {
       errors.push(`${name}: 载荷变更但读不到 version`);
       continue;
