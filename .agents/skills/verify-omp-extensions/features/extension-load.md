@@ -32,5 +32,5 @@ Preconditions:
 - `bun run smoke` must use the omp the user installed. It strips `node_modules/.bin`, because a devDependency omp would validate the wrong version.
 - `omp --mode rpc --no-ui` exits non-zero with `No default model selected` if pointed at an empty isolated `HOME` without a `models.yml` or `--model`; manual single-entry checks pass `--no-session` on default `HOME` to avoid writing session files (note `scripts/smoke.ts` itself invokes `omp` without `--no-session`), or use `drive-rpc.ts` when an isolated `HOME` is required.
 - `ready` is written before extension startup finishes; wait for `available_commands_update` or for the process to exit after stdin closes.
-- `scripts/smoke.ts` extracts `registerCommand` string literals from the entry file and asserts each name appears in an `available_commands_update` frame; it does not check `registerTool(...)`, so extension tool registration (`ffgrep`, `fffind`) is verified in `fff.md`.
+- `scripts/smoke.ts` extracts `registerCommand` string literals from the entry file and asserts each name appears in an `available_commands_update` frame; it does not check `registerTool(...)`.
 - A plugin with only skills has no extension entry and is skipped; that is not a failure.
