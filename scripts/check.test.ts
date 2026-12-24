@@ -131,14 +131,14 @@ test("插件退役删除后不再要求递增 version", () => {
   const git = (...args: string[]) => execFileSync("git", ["-C", root, ...args], { stdio: "ignore", env });
   git("init", "-q");
   git("add", "-A");
-  git("-c", "user.email=test@example.com", "-c", "user.name=test", "-c", "commit.gpgsign=false", "commit", "-qm", "base");
+  git("-c", "core.hooksPath=/dev/null", "-c", "user.email=test@example.com", "-c", "user.name=test", "-c", "commit.gpgsign=false", "commit", "-qm", "base");
   writeFileSync(join(root, "AGENTS.md"), "# AGENTS\n");
   updateJson(join(root, ".omp-plugin/marketplace.json"), (value) => {
     value.plugins = [];
   });
   rmSync(join(root, "plugins/demo"), { recursive: true, force: true });
   git("add", "-A");
-  git("-c", "user.email=test@example.com", "-c", "user.name=test", "-c", "commit.gpgsign=false", "commit", "-qm", "retire");
+  git("-c", "core.hooksPath=/dev/null", "-c", "user.email=test@example.com", "-c", "user.name=test", "-c", "commit.gpgsign=false", "commit", "-qm", "retire");
   const result = runChecks(root, { base: "HEAD~1" });
   expect(result.errors).toEqual([]);
 });
